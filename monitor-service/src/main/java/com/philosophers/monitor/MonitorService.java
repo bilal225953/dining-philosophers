@@ -33,6 +33,8 @@ public class MonitorService {
     private final ForkConflictVerifier verifier = new ForkConflictVerifier();
     // TreeMap : les philosophes sont affichés par identifiant croissant
     private final Map<Integer, Stats> stats = new TreeMap<>();
+    // mode du dernier événement reçu (SPOILED, NAIVE, ...), null tant que rien n'est reçu
+    private String mode;
 
     public MonitorService(EventRepository repository, LamportClock clock) {
         this.repository = repository;
@@ -51,6 +53,9 @@ public class MonitorService {
             return clock.get();
         }
         long monitorTime = clock.receive(event.lamport());
+        if (event.mode() != null) {
+            mode = event.mode();
+        }
         repository.save(new EventEntity(event));
         updateStats(event);
         verifier.onEvent(event);
@@ -111,6 +116,10 @@ public class MonitorService {
 
     public List<EventEntity> lastEvents() {
         return repository.findTop20ByOrderByLamportDescPhilosopherIdDesc();
+    }
+
+    public synchronized String mode() {
+        return mode;
     }
 
     public List<Violation> violations() {

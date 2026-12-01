@@ -40,7 +40,7 @@ class PhilosopherLoopTest {
     private PhilosopherLoop loopFor(int id, int count, int meals) {
         // durées de 1 ms pour que le test soit rapide
         PhilosopherProperties props = new PhilosopherProperties(
-                id, count, meals, new Range(1, 1), new Range(1, 1), Mode.SPOILED);
+                id, count, meals, new Range(1, 1), new Range(1, 1), Mode.SPOILED, 1, 0, 1);
         ForkAssignment assignment = new ForkAssignment(props, Assignment.NEIGHBOR);
         return new PhilosopherLoop(props, strategy, assignment, monitor, clock);
     }
@@ -107,7 +107,7 @@ class PhilosopherLoopTest {
     }
 
     @Test
-    void acquiresBeforeEatingAndReleasesAfterDone() {
+    void acquiresBeforeEatingAndReleasesAfterDone() throws InterruptedException {
         loopFor(1, 5, 1).run();
 
         int[] forks = {1, 2};
@@ -119,6 +119,7 @@ class PhilosopherLoopTest {
         order.verify(monitor).send(org.mockito.ArgumentMatchers.argThat(e -> e.type() == EventType.DONE));
         order.verify(strategy).release(forks);
         order.verify(monitor).send(org.mockito.ArgumentMatchers.argThat(e -> e.type() == EventType.FINISHED));
+        order.verify(strategy).finished();
     }
 
     @Test
@@ -149,7 +150,7 @@ class PhilosopherLoopTest {
     @Test
     void forkAssignmentNeighborAndRotating() {
         PhilosopherProperties props = new PhilosopherProperties(
-                1, 5, 10, new Range(1, 1), new Range(1, 1), Mode.SPOILED);
+                1, 5, 10, new Range(1, 1), new Range(1, 1), Mode.SPOILED, 1, 0, 1);
 
         ForkAssignment neighbor = new ForkAssignment(props, Assignment.NEIGHBOR);
         assertArrayEquals(new int[] {1, 2}, neighbor.forksFor(1));

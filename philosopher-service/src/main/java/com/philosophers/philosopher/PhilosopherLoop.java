@@ -59,6 +59,7 @@ public class PhilosopherLoop {
             }
             log.info("P{} a fini ses {} repas : fin", id, props.meals());
             sendEvent(EventType.FINISHED, List.of());
+            strategy.finished();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.info("P{} interrompu", id);
@@ -73,7 +74,7 @@ public class PhilosopherLoop {
         // événement local : tick, puis l'horloge du moniteur est fusionnée à la réponse
         long lamport = clock.tick();
         PhilosopherEvent event = new PhilosopherEvent(props.id(), type, lamport,
-                System.currentTimeMillis(), forks, UUID.randomUUID().toString());
+                System.currentTimeMillis(), forks, UUID.randomUUID().toString(), props.mode().name());
         long monitorClock = monitor.send(event);
         if (monitorClock >= 0) {
             clock.receive(monitorClock);

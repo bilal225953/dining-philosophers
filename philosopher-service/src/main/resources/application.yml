@@ -17,7 +17,10 @@ philosopher:
   eat-ms:
     min: 1000
     max: 2000
-  mode: SPOILED      # SPOILED | NAIVE | UNSAFE | LOCKED | TOKEN (seul SPOILED existe pour l'instant)
+  mode: SPOILED      # SPOILED | NAIVE | UNSAFE | LOCKED | TOKEN (TOKEN : partie 3.3)
+  poll-ms: 100              # pause entre deux demandes refusées par le superviseur
+  naive-pause-ms: 0         # NAIVE : pause entre la 1re et la 2e fourchette (interblocage visible si élevée)
+  unavailable-wait-ms: 2000 # superviseur injoignable : attente du fallback avant de réessayer
 
 forks:
   assignment: NEIGHBOR   # NEIGHBOR | ROTATING
@@ -34,3 +37,26 @@ eureka:
     lease-renewal-interval-in-seconds: 5
     lease-expiration-duration-in-seconds: 15
     prefer-ip-address: true
+
+# Résilience des appels au superviseur (SupervisorClient)
+resilience4j:
+  retry:
+    instances:
+      supervisor:
+        max-attempts: 3                    # 1 appel + 2 nouveaux essais
+        wait-duration: 500ms               # puis 1 s : l'attente double à chaque essai
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        # circuit ouvert : inutile de réessayer, on passe directement au fallback
+        ignore-exceptions:
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException
+  circuitbreaker:
+    instances:
+      supervisor:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 6             # on regarde les 6 derniers appels
+        minimum-number-of-calls: 3
+        failure-rate-threshold: 50         # au moins 50 % d'échecs : le circuit s'ouvre
+        wait-duration-in-open-state: 10s   # puis on reteste (demi-ouvert) après 10 s
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true

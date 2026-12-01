@@ -49,6 +49,11 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- jar exécutable : monitor-service-...-exec.jar. Le jar normal reste
+                         utilisable comme dépendance par les tests du philosophe. -->
+                    <classifier>exec</classifier>
+                </configuration>
             </plugin>
         </plugins>
     </build>

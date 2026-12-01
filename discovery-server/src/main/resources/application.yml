@@ -14,3 +14,5 @@ eureka:
     # En développement on veut voir disparaître vite un service arrêté
     enable-self-preservation: false
     eviction-interval-timer-in-ms: 5000
+    # un service (re)démarré est visible au bout de 3 s au lieu de 30 s
+    response-cache-update-interval-ms: 3000

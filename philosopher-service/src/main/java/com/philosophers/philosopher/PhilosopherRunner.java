@@ -1,20 +1,29 @@
 package com.philosophers.philosopher;
 
+import com.philosophers.philosopher.PhilosopherProperties.Mode;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-/** Lance la boucle du philosophe dans son propre thread une fois l'application démarrée. */
+/**
+ * Lance la boucle du philosophe dans son propre thread une fois l'application démarrée.
+ * philosopher.autostart=false la désactive (tests).
+ */
 @Component
+@ConditionalOnProperty(name = "philosopher.autostart", havingValue = "true", matchIfMissing = true)
 public class PhilosopherRunner implements ApplicationRunner {
 
     private final PhilosopherLoop loop;
     private final MonitorClient monitor;
+    private final SupervisorClient supervisor;
     private final PhilosopherProperties props;
 
-    public PhilosopherRunner(PhilosopherLoop loop, MonitorClient monitor, PhilosopherProperties props) {
+    public PhilosopherRunner(PhilosopherLoop loop, MonitorClient monitor, SupervisorClient supervisor,
+                             PhilosopherProperties props) {
         this.loop = loop;
         this.monitor = monitor;
+        this.supervisor = supervisor;
         this.props = props;
     }
 
@@ -24,6 +33,9 @@ public class PhilosopherRunner implements ApplicationRunner {
         new Thread(() -> {
             try {
                 monitor.waitForMonitor(60);
+                if (props.mode() == Mode.NAIVE || props.mode() == Mode.UNSAFE || props.mode() == Mode.LOCKED) {
+                    supervisor.waitForSupervisor(60);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;

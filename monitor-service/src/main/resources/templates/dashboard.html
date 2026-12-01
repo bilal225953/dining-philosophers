@@ -17,18 +17,28 @@
         .fin { background: #ddd; }
         .ok { color: #1a7f1a; font-weight: bold; }
         .ko { color: #b00020; font-weight: bold; }
+        .neutre { color: #444; background: #eee; padding: 6px 10px; border-left: 4px solid #999; }
+        .erreur { color: white; background: #b00020; padding: 8px 12px; font-weight: bold; }
+        .mode { display: inline-block; background: #234; color: white; padding: 4px 10px; border-radius: 4px; }
         .small { font-size: 0.9em; color: #444; }
     </style>
 </head>
 <body>
 <h1>Dîner des philosophes</h1>
 <p class="small">Moniteur : événements reçus, états, statistiques et vérification des fourchettes.</p>
+<p>Mode actif : <span class="mode" th:text="${mode}">LOCKED</span></p>
+
+<p th:if="${deadlock}" class="erreur">
+    Interblocage : les <span th:text="${#lists.size(philosophers)}">5</span> philosophes ont faim
+    et chacun tient une seule fourchette. Plus personne ne peut manger.
+</p>
 
 <h2>Philosophes</h2>
 <table>
     <tr>
         <th>Philosophe</th><th>État</th><th>Fourchettes</th><th>Repas</th>
         <th>Attente moyenne (ms)</th><th>Attente max (ms)</th>
+        <th th:if="${supervisor != null}">Fourchettes tenues (superviseur)</th>
     </tr>
     <tr th:each="p : ${philosophers}"
         th:class="${p.state() == 'mange'} ? 'mange' : (${p.state() == 'a faim'} ? 'a-faim' : (${p.state() == 'fin'} ? 'fin' : 'reflechit'))">
@@ -38,20 +48,45 @@
         <td th:text="${p.meals()}">0</td>
         <td th:text="${p.averageWaitMs()}">0</td>
         <td th:text="${p.maxWaitMs()}">0</td>
+        <td th:if="${supervisor != null}"
+            th:text="${heldForks[p.id()] == null} ? 'aucune' : ${heldForks[p.id()]}">[0]</td>
     </tr>
     <tr th:if="${#lists.isEmpty(philosophers)}">
         <td colspan="6">Aucun événement reçu pour l'instant</td>
     </tr>
 </table>
 
-<h2>Violations</h2>
-<p th:if="${violationCount == 0}" class="ok">Aucune violation</p>
-<div th:if="${violationCount > 0}">
-    <p class="ko"><span th:text="${violationCount}">0</span> violation(s) : deux voisins mangent avec la même fourchette
-        <span class="small">(attendu en mode SPOILED, aucune fourchette n'est partagée)</span></p>
-    <ul>
-        <li th:each="v : ${violations}" th:text="${v.describe()}">P0 et P1 ...</li>
-    </ul>
+<div th:if="${supervisor != null}">
+    <h2>Superviseur <span class="small" th:text="'(mode ' + ${supervisor.mode()} + ')'"></span></h2>
+    <table>
+        <tr><th>Fourchette</th><th th:each="o, it : ${supervisor.owners()}" th:text="'F' + ${it.index}">F0</th></tr>
+        <tr><td>Tenue par</td><td th:each="o : ${supervisor.owners()}" th:text="${o == null} ? 'libre' : 'P' + ${o}">P0</td></tr>
+    </table>
+</div>
+
+<!-- SPOILED : aucune ressource partagée, les chevauchements sont attendus (affichage neutre) -->
+<div th:if="${spoiled}">
+    <h2>Chevauchements</h2>
+    <p th:if="${violationCount == 0}" class="neutre">Aucun chevauchement pour l'instant</p>
+    <div th:if="${violationCount > 0}">
+        <p class="neutre"><span th:text="${violationCount}">0</span> chevauchements attendus (aucune ressource partagée) :
+            en mode SPOILED chaque philosophe a ses propres fourchettes, ce n'est pas une erreur.</p>
+        <ul>
+            <li th:each="v : ${violations}" th:text="${v.describe()}">P0 et P1 ...</li>
+        </ul>
+    </div>
+</div>
+
+<!-- autres modes : une violation est une vraie erreur (affichage rouge) -->
+<div th:unless="${spoiled}">
+    <h2>Violations</h2>
+    <p th:if="${violationCount == 0}" class="ok">Aucune violation</p>
+    <div th:if="${violationCount > 0}">
+        <p class="erreur"><span th:text="${violationCount}">0</span> violation(s) : deux voisins mangent avec la même fourchette</p>
+        <ul class="ko">
+            <li th:each="v : ${violations}" th:text="${v.describe()}">P0 et P1 ...</li>
+        </ul>
+    </div>
 </div>
 
 <h2>Ordre de service <span class="small" th:text="'(' + ${serviceCount} + ' repas commencés)'"></span></h2>

@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class ForkConflictVerifierTest {
 
     private static PhilosopherEvent event(int id, EventType type, List<Integer> forks) {
-        return new PhilosopherEvent(id, type, 1, 0, forks, null);
+        return new PhilosopherEvent(id, type, 1, 0, forks, null, "LOCKED");
     }
 
     @Test
