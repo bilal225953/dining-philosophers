@@ -21,6 +21,7 @@
         .erreur { color: white; background: #b00020; padding: 8px 12px; font-weight: bold; }
         .mode { display: inline-block; background: #234; color: white; padding: 4px 10px; border-radius: 4px; }
         .small { font-size: 0.9em; color: #444; }
+        .transit { background: #ffe3a3; font-style: italic; }
     </style>
 </head>
 <body>
@@ -39,6 +40,8 @@
         <th>Philosophe</th><th>État</th><th>Fourchettes</th><th>Repas</th>
         <th>Attente moyenne (ms)</th><th>Attente max (ms)</th>
         <th th:if="${supervisor != null}">Fourchettes tenues (superviseur)</th>
+        <th th:if="${token}">Jetons détenus</th>
+        <th th:if="${token}">Demande en cours (ticket de Lamport)</th>
     </tr>
     <tr th:each="p : ${philosophers}"
         th:class="${p.state() == 'mange'} ? 'mange' : (${p.state() == 'a faim'} ? 'a-faim' : (${p.state() == 'fin'} ? 'fin' : 'reflechit'))">
@@ -50,6 +53,10 @@
         <td th:text="${p.maxWaitMs()}">0</td>
         <td th:if="${supervisor != null}"
             th:text="${heldForks[p.id()] == null} ? 'aucune' : ${heldForks[p.id()]}">[0]</td>
+        <td th:if="${token}"
+            th:text="${heldForks[p.id()] == null} ? 'aucun' : ${heldForks[p.id()]}">[0]</td>
+        <td th:if="${token}"
+            th:text="${requests[p.id()] == null} ? 'injoignable' : ${requests[p.id()]}">ts=3 : F0 et F1</td>
     </tr>
     <tr th:if="${#lists.isEmpty(philosophers)}">
         <td colspan="6">Aucun événement reçu pour l'instant</td>
@@ -62,6 +69,18 @@
         <tr><th>Fourchette</th><th th:each="o, it : ${supervisor.owners()}" th:text="'F' + ${it.index}">F0</th></tr>
         <tr><td>Tenue par</td><td th:each="o : ${supervisor.owners()}" th:text="${o == null} ? 'libre' : 'P' + ${o}">P0</td></tr>
     </table>
+</div>
+
+<div th:if="${token}">
+    <h2>Jetons <span class="small">(mode TOKEN : pas de superviseur, chaque fourchette a un jeton unique)</span></h2>
+    <table>
+        <tr><th>Fourchette</th><th th:each="t : ${tokens}" th:text="'F' + ${t.fork()}">F0</th></tr>
+        <tr><td>Jeton chez</td>
+            <td th:each="t : ${tokens}" th:class="${t.holder() == null} ? 'transit' : ''"
+                th:text="${t.label()}">P0 (seq 3)</td></tr>
+    </table>
+    <p class="small">"en transit" : le jeton est entre deux philosophes (ou chez un philosophe injoignable).
+        seq augmente de 1 à chaque transfert.</p>
 </div>
 
 <!-- SPOILED : aucune ressource partagée, les chevauchements sont attendus (affichage neutre) -->

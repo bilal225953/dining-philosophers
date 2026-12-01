@@ -17,10 +17,12 @@ philosopher:
   eat-ms:
     min: 1000
     max: 2000
-  mode: SPOILED      # SPOILED | NAIVE | UNSAFE | LOCKED | TOKEN (TOKEN : partie 3.3)
+  mode: SPOILED      # SPOILED | NAIVE | UNSAFE | LOCKED | TOKEN
   poll-ms: 100              # pause entre deux demandes refusées par le superviseur
   naive-pause-ms: 0         # NAIVE : pause entre la 1re et la 2e fourchette (interblocage visible si élevée)
-  unavailable-wait-ms: 2000 # superviseur injoignable : attente du fallback avant de réessayer
+  unavailable-wait-ms: 2000 # superviseur (ou voisin en TOKEN) injoignable : attente avant de réessayer
+  connect-timeout-ms: 2000  # délais du RestTemplate (superviseur, moniteur, autres philosophes)
+  read-timeout-ms: 3000
 
 forks:
   assignment: NEIGHBOR   # NEIGHBOR | ROTATING
@@ -38,10 +40,17 @@ eureka:
     lease-expiration-duration-in-seconds: 15
     prefer-ip-address: true
 
-# Résilience des appels au superviseur (SupervisorClient)
+# Résilience des appels au superviseur (SupervisorClient) et aux autres philosophes (PeerClient, mode TOKEN)
 resilience4j:
   retry:
     instances:
+      peer:
+        max-attempts: 3                    # 1 appel + 2 nouveaux essais
+        wait-duration: 200ms               # puis 400 ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        ignore-exceptions:
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException
       supervisor:
         max-attempts: 3                    # 1 appel + 2 nouveaux essais
         wait-duration: 500ms               # puis 1 s : l'attente double à chaque essai
@@ -51,6 +60,16 @@ resilience4j:
         ignore-exceptions:
           - io.github.resilience4j.circuitbreaker.CallNotPermittedException
   circuitbreaker:
+    configs:
+      # mode TOKEN : un circuit par voisin ("peer-0", "peer-1", ...), créé au premier envoi avec cette configuration
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 6
+        minimum-number-of-calls: 3
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 5s
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true
     instances:
       supervisor:
         sliding-window-type: COUNT_BASED

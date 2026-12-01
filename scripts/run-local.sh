@@ -6,10 +6,12 @@
 #   naive            : partie 2, scénario d'interblocage (pause de 1,5 s entre les deux fourchettes)
 #   unsafe           : partie 3.1, take-pair sans verrou (200 ms entre vérifier et réserver)
 #   locked           : partie 3.2, take-pair avec verrou, aucune violation
+#   token            : partie 3.3, protocole à jetons entre philosophes, sans superviseur
 # Exemples :
 #   ./scripts/run-local.sh locked
 #   ./scripts/run-local.sh naive --philosopher.naive-pause-ms=0    (naive sans la pause)
 #   ./scripts/run-local.sh locked --philosopher.meals=0             (sans fin, pour la démo de résilience)
+#   ./scripts/run-local.sh token --forks.assignment=ROTATING        (le voisin change à chaque repas)
 # Ctrl+C arrête tous les services.
 
 set -euo pipefail
@@ -21,7 +23,7 @@ mkdir -p "$LOGS"
 
 MODE=spoiled
 case "${1:-}" in
-    spoiled|naive|unsafe|locked) MODE=$1; shift ;;
+    spoiled|naive|unsafe|locked|token) MODE=$1; shift ;;
 esac
 
 SUPERVISOR_OPTS=()
@@ -40,6 +42,9 @@ case "$MODE" in
     locked)
         SUPERVISOR_OPTS=(--supervisor.mode=locked)
         PHILOSOPHER_OPTS=(--philosopher.mode=LOCKED) ;;
+    token)
+        # pas de superviseur : les philosophes s'échangent les jetons des fourchettes
+        PHILOSOPHER_OPTS=(--philosopher.mode=TOKEN) ;;
 esac
 
 echo "Mode : $MODE"
@@ -87,7 +92,7 @@ wait_for "Eureka" http://localhost:8761/
 start monitor monitor-service/target/monitor-service-1.0.0-SNAPSHOT-exec.jar
 wait_for "Moniteur" http://localhost:8090/
 
-if [ "$MODE" != spoiled ]; then
+if [ "$MODE" != spoiled ] && [ "$MODE" != token ]; then
     start supervisor supervisor-service/target/supervisor-service-1.0.0-SNAPSHOT-exec.jar \
         --supervisor.count="$COUNT" "${SUPERVISOR_OPTS[@]}"
     wait_for "Superviseur ($MODE)" http://localhost:8080/forks
@@ -102,7 +107,9 @@ done
 echo
 echo "Dashboard : http://localhost:8090"
 echo "Eureka    : http://localhost:8761"
-if [ "$MODE" != spoiled ]; then
+if [ "$MODE" = token ]; then
+    echo "État d'un philosophe : http://localhost:8100/protocol/state (jetons, demande, file)"
+elif [ "$MODE" != spoiled ]; then
     echo "Superviseur : http://localhost:8080/forks"
 fi
 echo "Logs      : $LOGS/ (par exemple : tail -f $LOGS/philosopher-0.log)"

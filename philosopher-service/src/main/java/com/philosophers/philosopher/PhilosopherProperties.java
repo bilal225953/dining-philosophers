@@ -11,11 +11,12 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param meals   nombre de repas avant "fin" (0 = infini)
  * @param thinkMs durée de réflexion aléatoire entre min et max
  * @param eatMs   durée de repas aléatoire entre min et max
- * @param mode    SPOILED, NAIVE, UNSAFE, LOCKED (TOKEN viendra en partie 3.3)
+ * @param mode    SPOILED, NAIVE, UNSAFE, LOCKED, TOKEN (partie 3.3)
  * @param pollMs  pause entre deux demandes refusées au superviseur
  * @param naivePauseMs      mode NAIVE : pause entre la première et la seconde fourchette
  *                          (0 par défaut ; une valeur élevée rend l'interblocage visible)
- * @param unavailableWaitMs superviseur injoignable : temps d'attente du fallback avant de réessayer
+ * @param unavailableWaitMs superviseur injoignable : temps d'attente du fallback avant de réessayer ;
+ *                          TOKEN : attente avant de renvoyer un message à un voisin injoignable
  */
 @ConfigurationProperties(prefix = "philosopher")
 public record PhilosopherProperties(

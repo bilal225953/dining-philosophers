@@ -17,13 +17,15 @@ public class PhilosopherRunner implements ApplicationRunner {
     private final PhilosopherLoop loop;
     private final MonitorClient monitor;
     private final SupervisorClient supervisor;
+    private final PeerClient peers;
     private final PhilosopherProperties props;
 
     public PhilosopherRunner(PhilosopherLoop loop, MonitorClient monitor, SupervisorClient supervisor,
-                             PhilosopherProperties props) {
+                             PeerClient peers, PhilosopherProperties props) {
         this.loop = loop;
         this.monitor = monitor;
         this.supervisor = supervisor;
+        this.peers = peers;
         this.props = props;
     }
 
@@ -35,6 +37,10 @@ public class PhilosopherRunner implements ApplicationRunner {
                 monitor.waitForMonitor(60);
                 if (props.mode() == Mode.NAIVE || props.mode() == Mode.UNSAFE || props.mode() == Mode.LOCKED) {
                     supervisor.waitForSupervisor(60);
+                }
+                if (props.mode() == Mode.TOKEN) {
+                    // les demandes sont diffusées à tous : on attend que tout le monde soit inscrit
+                    peers.waitForPeers(props.count(), 60);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
