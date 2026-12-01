@@ -9,7 +9,7 @@ Projet d'école (Master Informatique). Sujet : [docs/sujet.pdf](docs/sujet.pdf).
 | v1-base | Partie 1 : philosophes gâtés, moniteur, horloge de Lamport, Eureka | oui |
 | v2-supervisor | Parties 2, 3.1, 3.2 : superviseur naïf, sans verrou, avec verrou | oui |
 | v3-distributed | Partie 3.3 : protocole à jetons entre philosophes, sans superviseur (mode TOKEN) | oui |
-| v4-kafka-docker | Kafka, Docker, Docker Compose | non |
+| v4-kafka-docker | Transport Kafka (événements, superviseur, jetons), Dockerfiles, Docker Compose | oui |
 | v5-final | Tests, résilience, rapport | non |
 
 ## Architecture (parties 1 à 3.2 ; le mode TOKEN est décrit plus bas)
@@ -32,7 +32,7 @@ Projet d'école (Master Informatique). Sujet : [docs/sujet.pdf](docs/sujet.pdf).
 |---|---|---|
 | common | `PhilosopherEvent`, `EventType`, `LamportClock`, `ForkRequest`, `ForkReply`, `SupervisorState`, messages du protocole à jetons (`RequestMessage`, `TokenMessage`, `ReleaseMessage`, `TokenNodeState`) | |
 | discovery-server | Eureka | 8761 |
-| monitor-service | reçoit et stocke les événements, vérifie les fourchettes, dashboard Thymeleaf | 8090 |
+| monitor-service | reçoit et stocke les événements (POST /events ou topic Kafka), vérifie les fourchettes, dashboard Thymeleaf | 8090 |
 | supervisor-service | attribue les fourchettes (parties 2, 3.1, 3.2 ; inutile en TOKEN) | 8080 |
 | philosopher-service | un philosophe (même application lancée N fois) | 8100 + id |
 
@@ -102,8 +102,11 @@ Le comportement par mode est dans l'interface `ForkStrategy` (pattern Strategy) 
 
 ## Prérequis
 
-- Java 21
-- rien d'autre : le wrapper Maven (`./mvnw`) télécharge Maven
+- Java 21 (pour lancer le projet avec `./mvnw` et `run-local.sh`, et pour les tests)
+- Docker Desktop (pour Kafka et pour `docker compose`). Sur Mac Apple Silicon, toutes les images utilisées existent en arm64 (`apache/kafka`, `eclipse-temurin`).
+- rien d'autre : le wrapper Maven (`./mvnw`) télécharge Maven. Il n'y a ni Maven, ni Kafka, ni Docker Compose à installer à part (Compose est inclus dans Docker Desktop).
+
+Docker Desktop : 4 Go de mémoire suffisent (Settings, Resources). Le `docker-compose.yml` complet, Kafka compris, consomme environ 2,3 à 2,5 Go (`docker stats`) pour des limites cumulées de 3,3 Go.
 
 ## Lancer
 
@@ -133,6 +136,55 @@ Démo de résilience en mode TOKEN (un philosophe suspendu puis relancé, son é
 ./scripts/token-pause-demo.sh 20                      # terminal 2 : P2 suspendu 20 s (SIGSTOP) puis relancé (SIGCONT)
 ```
 
+### Transport Kafka
+
+Par défaut les services s'appellent en HTTP. Avec `philosopher.transport=KAFKA`, les mêmes échanges passent par Kafka. Le comportement du philosophe, du moniteur et du superviseur ne change pas, seul le tuyau change.
+
+| Échange | Topic | Clé | Qui lit |
+|---|---|---|---|
+| événements vers le moniteur | `philosopher-events` (1 partition) | `philosopherId` | moniteur, groupe `monitor` |
+| requêtes au superviseur (NAIVE, UNSAFE, LOCKED) | `fork-requests` (5 partitions) | `philosopherId` | superviseur, groupe `supervisor` |
+| réponses du superviseur | `fork-replies` | `philosopherId` | chaque philosophe, groupe `philosopher-{id}-replies` ; corrélation par `requestId` |
+| messages du protocole TOKEN | `philosopher-{id}-inbox` | id de l'expéditeur | philosophe `id`, groupe `philosopher-{id}` |
+
+Les messages sont du JSON (Spring Kafka : `KafkaTemplate`, `@KafkaListener`). Les horloges de Lamport sont dans les messages comme en HTTP. Une différence : un événement envoyé en Kafka n'a pas de réponse, donc le philosophe ne fusionne pas l'horloge du moniteur (sans conséquence : l'ordre de Lamport vient du superviseur ou des jetons).
+
+Les propriétés `monitor.transport`, `supervisor.transport` et `philosopher.transport` valent `HTTP` (défaut) ou `KAFKA`. Les routes HTTP restent actives dans les deux cas.
+
+Lancer en local avec Kafka dans Docker :
+
+```bash
+docker compose -f docker-compose.kafka.yml up -d     # Kafka seul (KRaft), sur localhost:9092
+./scripts/run-local.sh token kafka                   # ou : locked kafka, unsafe kafka, naive kafka
+docker compose -f docker-compose.kafka.yml down      # à la fin
+```
+
+Au lancement, `run-local.sh ... kafka` supprime les topics du projet : Kafka garde les messages, et ceux d'un lancement précédent (jetons en vol, requêtes) fausseraient un nouveau lancement dont l'état repart de zéro.
+
+Expériences et explications : [docs/results/kafka.md](docs/results/kafka.md).
+
+### Tout dans Docker (docker compose)
+
+```bash
+docker compose up --build                            # MODE=locked, TRANSPORT=http
+MODE=token TRANSPORT=kafka docker compose up --build
+MODE=locked TRANSPORT=kafka MEALS=0 docker compose up -d --build   # MEALS=0 : les philosophes ne s'arrêtent jamais
+docker compose down -v                               # arrête tout et supprime les données de Kafka
+```
+
+| Variable | Valeurs | Défaut |
+|---|---|---|
+| `MODE` | `spoiled`, `naive`, `unsafe`, `locked`, `token` | `locked` |
+| `TRANSPORT` | `http`, `kafka` | `http` |
+| `MEALS` | repas par philosophe (0 = infini) | 10 |
+| `NAIVE_PAUSE_MS` | mode naive : pause entre les deux fourchettes (1500 rend l'interblocage visible) | 0 |
+
+Le premier `--build` prend environ 3 minutes (compilation Maven dans Docker et téléchargement des images), les suivants quelques secondes grâce au cache. Les conteneurs : `kafka`, `eureka`, `monitor`, `supervisor` (inactif en `spoiled` et `token`) et `philosopher-0` à `philosopher-4`. Dashboard : http://localhost:8090, Eureka : http://localhost:8761.
+
+Mémoire : chaque conteneur a un `mem_limit` et une JVM avec `-Xmx160m` (variable `HEAP` pour changer). Mesures (`docker stats`, régime établi) : voir [docs/results/kafka.md](docs/results/kafka.md). Si un conteneur est tué par manque de mémoire : `docker inspect -f '{{.State.OOMKilled}}' <nom>`.
+
+Entre deux lancements avec Kafka, faire `docker compose down -v` : sinon Kafka garde les messages (jetons, requêtes) du lancement précédent alors que les philosophes repartent de zéro.
+
 Puis ouvrir :
 
 - dashboard : http://localhost:8090 (rafraîchi chaque seconde)
@@ -160,7 +212,7 @@ Dans [philosopher-service/src/main/resources/application.yml](philosopher-servic
 | `philosopher.connect-timeout-ms` / `read-timeout-ms` | 2000 / 3000 | délais du `RestTemplate` (superviseur, moniteur, autres philosophes) |
 | `forks.assignment` | NEIGHBOR | NEIGHBOR : Fi et F(i+1) ; ROTATING : le voisin change à chaque repas |
 
-Superviseur (`supervisor-service/src/main/resources/application.yml`) : `supervisor.mode` (naive, unsafe, locked ; défaut locked), `supervisor.count` (5), `supervisor.unsafe-delay-ms` (200).
+Superviseur (`supervisor-service/src/main/resources/application.yml`) : `supervisor.mode` (naive, unsafe, locked ; défaut locked), `supervisor.count` (5), `supervisor.unsafe-delay-ms` (200), `supervisor.transport` (HTTP ou KAFKA), `supervisor.kafka-concurrency` (5). Moniteur : `monitor.transport` (HTTP ou KAFKA), `monitor.kafka-group` (monitor). Adresse de Kafka : variable `KAFKA_BOOTSTRAP` (défaut `localhost:9092`).
 
 Le moniteur et le superviseur produisent un jar exécutable avec le suffixe `-exec` (par exemple `supervisor-service-1.0.0-SNAPSHOT-exec.jar`). Leur jar normal sert de dépendance aux tests du philosophe.
 
@@ -184,12 +236,19 @@ java -jar philosopher-service/target/philosopher-service-1.0.0-SNAPSHOT.jar --ph
 - `TokenProtocolTest` : 5 philosophes TOKEN affamés, 200 repas sans violation ni interblocage (réseau en mémoire qui réordonne les messages) ; cas N = 3 pas à pas ; ROTATING ; équité comparée à LOCKED.
 - `TokenHttpTest` : 5 applications philosophe complètes en HTTP réel, 200 repas sans violation ; un philosophe lent puis arrêté puis revenu (retry, circuit par voisin, fallback, reprise).
 - `TokenDashboardTest` : jetons et demandes affichés par le dashboard.
+- `KafkaMessagesTest` : sérialisation JSON de chaque message (événement, requête et réponse du superviseur, demande, jeton, libération), horloge de Lamport conservée.
+- `KafkaClientsTest` (Mockito sur `KafkaTemplate`) : topic et clé de chaque envoi, corrélation par `requestId`, une commande par opération, Kafka injoignable, message republié après un refus, listener des jetons.
+- `ForkKafkaListenerTest` et `EventKafkaListenerTest` : les listeners du superviseur et du moniteur appliquent les mêmes règles qu'en HTTP.
+- `EventKafkaIntegrationTest` (Kafka embarqué, `@EmbeddedKafka`) : moniteur complet, événements reçus, doublon ignoré, événements envoyés pendant que le moniteur est arrêté et consommés à sa reprise.
+- `TokenKafkaTest` et `LockedKafkaTest` (Kafka embarqué) : 5 philosophes complets, transport KAFKA, 200 repas sans violation ni interblocage, en TOKEN puis avec le vrai superviseur en LOCKED.
 
+Pas de Testcontainers : les tests Kafka lancent un broker dans la JVM du test, sans Docker.
 Les tests de failles utilisent les vraies stratégies du philosophe et le vrai `ForkService`, appelés en mémoire. Ils ont tous un timeout : un interblocage ne bloque jamais la suite.
 
 ## Notes
 
-- Si un événement n'arrive pas au moniteur (moniteur arrêté ou injoignable), le philosophe continue et l'événement est perdu. Le dashboard est alors incomplet, sans autre conséquence en partie 1.
+- En HTTP, si un événement n'arrive pas au moniteur (moniteur arrêté ou injoignable), le philosophe continue et l'événement est perdu. En Kafka il reste dans le topic et le moniteur le lit à sa reprise (voir [docs/results/kafka.md](docs/results/kafka.md)). Le moniteur garde ses données dans H2 en mémoire : redémarré, il ne connaît que les événements lus depuis son dernier offset validé.
+- En Kafka, le topic `philosopher-events` a une seule partition : Kafka n'ordonne que dans une partition, et le vérificateur a besoin de voir "DONE de P1" avant "EATING de P2". Avec plusieurs partitions il affiche de fausses violations (mesuré dans kafka.md).
 - Un événement renvoyé avec le même `requestId` est ignoré par le moniteur.
 - Le superviseur garde l'état des fourchettes en mémoire : s'il redémarre, il oublie qui tenait quoi (voir la section résilience de [docs/results/parties-2-3.md](docs/results/parties-2-3.md)).
 - En TOKEN, si un philosophe qui détient un jeton s'arrête pour de bon, le jeton est perdu et ses voisins attendent pour toujours. Un arrêt temporaire (processus suspendu, réseau coupé) est sans danger : les messages attendent dans les files d'envoi. Voir les limites dans [docs/protocole-tokens.md](docs/protocole-tokens.md).

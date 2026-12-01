@@ -94,7 +94,9 @@
 
 ## Docker
 - Dockerfile multi-stage par service.
-- docker-compose.yml : Kafka (KRaft), Eureka, moniteur, superviseur, 5 philosophes. JVM limitée à 256 Mo.
+- docker-compose.yml : Kafka (KRaft), Eureka, moniteur, superviseur, 5 philosophes. Mode et transport par variables d'environnement (MODE, TRANSPORT). Docker Desktop est limité à 4 Go : le tout doit tenir dans 3,5 Go, donc un mem_limit par conteneur et -Xmx160m par JVM (Kafka : -Xmx384m).
+- docker-compose.kafka.yml : Kafka seul, pour ./scripts/run-local.sh <mode> kafka.
+- Images arm64 (Mac Apple Silicon) : apache/kafka, eclipse-temurin:21.
 - Le README explique aussi comment lancer les services avec mvnw et seulement Kafka dans Docker.
 
 ## Tests (partie 4 allégée)

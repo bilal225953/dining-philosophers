@@ -7,13 +7,15 @@ import io.github.resilience4j.retry.annotation.Retry;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
 /**
- * Appels REST au superviseur. L'adresse vient d'Eureka.
+ * Appels REST au superviseur (transport HTTP, le défaut). L'adresse vient d'Eureka.
+ * Transport KAFKA : KafkaSupervisorClient.
  *
  * Résilience (Resilience4j, configuration "supervisor" dans application.yml) :
  *  - @Retry : jusqu'à 3 essais avec une attente qui double (backoff exponentiel) ;
@@ -23,6 +25,7 @@ import org.springframework.web.client.RestTemplate;
  *    stratégie réessaie. Le fallback renvoie null, qui veut dire "pas de réponse".
  */
 @Component
+@ConditionalOnProperty(name = "philosopher.transport", havingValue = "HTTP", matchIfMissing = true)
 public class SupervisorClient {
 
     private static final Logger log = LoggerFactory.getLogger(SupervisorClient.class);

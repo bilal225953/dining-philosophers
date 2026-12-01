@@ -18,6 +18,7 @@ philosopher:
     min: 1000
     max: 2000
   mode: SPOILED      # SPOILED | NAIVE | UNSAFE | LOCKED | TOKEN
+  transport: HTTP    # HTTP | KAFKA (événements, requêtes au superviseur, messages du protocole TOKEN)
   poll-ms: 100              # pause entre deux demandes refusées par le superviseur
   naive-pause-ms: 0         # NAIVE : pause entre la 1re et la 2e fourchette (interblocage visible si élevée)
   unavailable-wait-ms: 2000 # superviseur (ou voisin en TOKEN) injoignable : attente avant de réessayer
@@ -26,6 +27,23 @@ philosopher:
 
 forks:
   assignment: NEIGHBOR   # NEIGHBOR | ROTATING
+
+# Transport KAFKA : messages en JSON, clés en texte (philosopherId)
+spring.kafka:
+  bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+  consumer:
+    auto-offset-reset: earliest      # un groupe qui démarre lit les messages déjà en attente
+    key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+    properties:
+      spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+      spring.json.trusted.packages: com.philosophers.common
+  producer:
+    acks: all
+    key-serializer: org.apache.kafka.common.serialization.StringSerializer
+    value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+    properties:
+      max.block.ms: 5000             # Kafka injoignable : l'envoi échoue vite au lieu de bloquer 60 s
 
 eureka:
   client:

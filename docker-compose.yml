@@ -1,0 +1,165 @@
+# Tout le projet dans Docker : Kafka, Eureka, moniteur, superviseur et 5 philosophes.
+#
+#   docker compose up --build                          # défaut : MODE=locked, TRANSPORT=http
+#   MODE=token TRANSPORT=kafka docker compose up --build
+#
+#   MODE      spoiled | naive | unsafe | locked | token     (défaut locked)
+#   TRANSPORT http | kafka                                  (défaut http)
+#   MEALS     repas par philosophe, 0 = infini              (défaut 10)
+#
+# Dashboard : http://localhost:8090      Eureka : http://localhost:8761
+#
+# Mémoire : tout doit tenir dans 3,5 Go (Docker Desktop est limité à 4 Go). Chaque conteneur a un
+# mem_limit et chaque JVM un -Xmx (160 Mo de heap ; le reste du conteneur sert au metaspace, aux
+# threads et aux tampons). Somme des limites : kafka 640 + eureka 360 + monitor 400 + supervisor 320
+# + 5 philosophes x 320 = 3320 Mo. Consommation réelle : voir README (docker stats).
+
+x-java: &java
+  JAVA_OPTS: -Xmx${HEAP:-160m} -Xss512k -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=40m -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+
+x-service-env: &service-env
+  <<: *java
+  EUREKA_URL: http://eureka:8761/eureka
+  KAFKA_BOOTSTRAP: kafka:19092
+
+x-philosopher: &philosopher
+  build:
+    context: .
+    dockerfile: philosopher-service/Dockerfile
+  image: dining-philosophers/philosopher-service
+  mem_limit: 320m
+  depends_on:
+    eureka:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
+    monitor:
+      condition: service_healthy
+  environment: &philosopher-env
+    <<: *service-env
+    PHILOSOPHER_COUNT: 5
+    PHILOSOPHER_MODE: ${MODE:-locked}
+    PHILOSOPHER_TRANSPORT: ${TRANSPORT:-http}
+    PHILOSOPHER_MEALS: ${MEALS:-10}
+    PHILOSOPHER_NAIVE_PAUSE_MS: ${NAIVE_PAUSE_MS:-0}
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1            # officielle, disponible en arm64
+    container_name: kafka
+    ports:
+      - "9092:9092"                      # pour les outils kafka-* lancés depuis le Mac
+    mem_limit: 640m
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
+      # INTERNAL : adresse donnée aux conteneurs ; EXTERNAL : adresse donnée au Mac
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  eureka:
+    build:
+      context: .
+      dockerfile: discovery-server/Dockerfile
+    image: dining-philosophers/discovery-server
+    ports:
+      - "8761:8761"                      # hôte:conteneur : Eureka visible depuis le navigateur du Mac
+    mem_limit: 360m
+    environment:
+      <<: *java
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8761/ > /dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  monitor:
+    build:
+      context: .
+      dockerfile: monitor-service/Dockerfile
+    image: dining-philosophers/monitor-service
+    ports:
+      - "8090:8090"                      # dashboard
+    mem_limit: 400m
+    depends_on:
+      eureka:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      <<: *service-env
+      MONITOR_TRANSPORT: ${TRANSPORT:-http}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8090/ > /dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  supervisor:
+    build:
+      context: .
+      dockerfile: supervisor-service/Dockerfile
+    image: dining-philosophers/supervisor-service
+    mem_limit: 320m
+    depends_on:
+      eureka:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      <<: *service-env
+      SUPERVISOR_TRANSPORT: ${TRANSPORT:-http}
+      SUPERVISOR_COUNT: 5
+      MODE: ${MODE:-locked}
+    # le superviseur ne connaît que naive, unsafe et locked : pour spoiled et token il reste inactif en locked
+    entrypoint:
+      - sh
+      - -c
+      - |
+        case "$$MODE" in naive|unsafe|locked) export SUPERVISOR_MODE=$$MODE ;; *) export SUPERVISOR_MODE=locked ;; esac
+        exec java $$JAVA_OPTS -jar /app/app.jar
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/forks > /dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  philosopher-0:
+    <<: *philosopher
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_ID: 0
+  philosopher-1:
+    <<: *philosopher
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_ID: 1
+  philosopher-2:
+    <<: *philosopher
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_ID: 2
+  philosopher-3:
+    <<: *philosopher
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_ID: 3
+  philosopher-4:
+    <<: *philosopher
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_ID: 4

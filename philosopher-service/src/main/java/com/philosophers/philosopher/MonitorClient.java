@@ -4,14 +4,16 @@ import com.philosophers.common.PhilosopherEvent;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
-/** Envoie les événements au moniteur (transport HTTP). L'adresse vient d'Eureka. */
+/** Envoie les événements au moniteur (transport HTTP, le défaut). L'adresse vient d'Eureka. Transport KAFKA : KafkaMonitorClient. */
 @Component
+@ConditionalOnProperty(name = "philosopher.transport", havingValue = "HTTP", matchIfMissing = true)
 public class MonitorClient {
 
     private static final Logger log = LoggerFactory.getLogger(MonitorClient.class);

@@ -29,6 +29,13 @@ class RecordingMonitor extends MonitorClient {
         return -1;
     }
 
+    /** Les événements dans l'ordre où ils sont arrivés. */
+    List<PhilosopherEvent> inArrivalOrder() {
+        synchronized (events) {
+            return new ArrayList<>(events);
+        }
+    }
+
     /** Les événements dans l'ordre du moniteur : (lamport, philosopherId). */
     List<PhilosopherEvent> inLamportOrder() {
         List<PhilosopherEvent> sorted = new ArrayList<>(events);
