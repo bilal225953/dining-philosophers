@@ -1,0 +1,16 @@
+server:
+  port: 8761
+
+spring:
+  application:
+    name: discovery-server
+
+eureka:
+  client:
+    # Le serveur ne s'enregistre pas chez lui-même
+    register-with-eureka: false
+    fetch-registry: false
+  server:
+    # En développement on veut voir disparaître vite un service arrêté
+    enable-self-preservation: false
+    eviction-interval-timer-in-ms: 5000

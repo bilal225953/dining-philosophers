@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <!-- la page se recharge toute seule chaque seconde -->
+    <meta http-equiv="refresh" content="1">
+    <title>Dîner des philosophes : moniteur</title>
+    <style>
+        body { font-family: sans-serif; margin: 20px; background: #f4f4f4; }
+        h1 { margin-bottom: 4px; }
+        table { border-collapse: collapse; background: white; margin-bottom: 20px; }
+        th, td { border: 1px solid #ccc; padding: 6px 12px; text-align: center; }
+        th { background: #234; color: white; }
+        .mange { background: #c8f7c5; }
+        .a-faim { background: #ffe3a3; }
+        .reflechit { background: #dbe9ff; }
+        .fin { background: #ddd; }
+        .ok { color: #1a7f1a; font-weight: bold; }
+        .ko { color: #b00020; font-weight: bold; }
+        .small { font-size: 0.9em; color: #444; }
+    </style>
+</head>
+<body>
+<h1>Dîner des philosophes</h1>
+<p class="small">Moniteur : événements reçus, états, statistiques et vérification des fourchettes.</p>
+
+<h2>Philosophes</h2>
+<table>
+    <tr>
+        <th>Philosophe</th><th>État</th><th>Fourchettes</th><th>Repas</th>
+        <th>Attente moyenne (ms)</th><th>Attente max (ms)</th>
+    </tr>
+    <tr th:each="p : ${philosophers}"
+        th:class="${p.state() == 'mange'} ? 'mange' : (${p.state() == 'a faim'} ? 'a-faim' : (${p.state() == 'fin'} ? 'fin' : 'reflechit'))">
+        <td th:text="'P' + ${p.id()}">P0</td>
+        <td th:text="${p.state()}">mange</td>
+        <td th:text="${p.forks()}">[0, 1]</td>
+        <td th:text="${p.meals()}">0</td>
+        <td th:text="${p.averageWaitMs()}">0</td>
+        <td th:text="${p.maxWaitMs()}">0</td>
+    </tr>
+    <tr th:if="${#lists.isEmpty(philosophers)}">
+        <td colspan="6">Aucun événement reçu pour l'instant</td>
+    </tr>
+</table>
+
+<h2>Violations</h2>
+<p th:if="${violationCount == 0}" class="ok">Aucune violation</p>
+<div th:if="${violationCount > 0}">
+    <p class="ko"><span th:text="${violationCount}">0</span> violation(s) : deux voisins mangent avec la même fourchette
+        <span class="small">(attendu en mode SPOILED, aucune fourchette n'est partagée)</span></p>
+    <ul>
+        <li th:each="v : ${violations}" th:text="${v.describe()}">P0 et P1 ...</li>
+    </ul>
+</div>
+
+<h2>Ordre de service <span class="small" th:text="'(' + ${serviceCount} + ' repas commencés)'"></span></h2>
+<p th:text="${#strings.listJoin(serviceOrder, ' → ')}">0 → 1 → 2</p>
+
+<h2>20 derniers événements <span class="small">(triés par lamport, puis philosophe)</span></h2>
+<table>
+    <tr><th>Lamport</th><th>Philosophe</th><th>Événement</th><th>Fourchettes</th></tr>
+    <tr th:each="e : ${events}">
+        <td th:text="${e.lamport}">1</td>
+        <td th:text="'P' + ${e.philosopherId}">P0</td>
+        <td th:text="${e.type}">HUNGRY</td>
+        <td th:text="${e.forks}">0,1</td>
+    </tr>
+</table>
+</body>
+</html>

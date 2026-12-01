@@ -1,0 +1,36 @@
+# Une seule application lancée N fois. Pour le philosophe i :
+#   --philosopher.id=i --server.port=8100+i
+server:
+  port: 8100
+
+spring:
+  application:
+    name: philosopher-service
+
+philosopher:
+  id: 0
+  count: 5
+  meals: 10          # 0 = infini
+  think-ms:
+    min: 1000
+    max: 3000
+  eat-ms:
+    min: 1000
+    max: 2000
+  mode: SPOILED      # SPOILED | NAIVE | UNSAFE | LOCKED | TOKEN (seul SPOILED existe pour l'instant)
+
+forks:
+  assignment: NEIGHBOR   # NEIGHBOR | ROTATING
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+    registry-fetch-interval-seconds: 5
+  instance:
+    instance-id: ${spring.application.name}:${philosopher.id}
+    metadata-map:
+      philosopherId: ${philosopher.id}
+    lease-renewal-interval-in-seconds: 5
+    lease-expiration-duration-in-seconds: 15
+    prefer-ip-address: true

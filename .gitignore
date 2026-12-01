@@ -15,3 +15,12 @@ buildNumber.properties
 .project
 # JDT-specific (Eclipse Java Development Tools)
 .classpath
+
+# Logs du lancement local
+logs/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
