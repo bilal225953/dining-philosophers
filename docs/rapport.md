@@ -686,7 +686,7 @@ La difficulté intellectuelle principale est restée la même du début à la fi
 
 # 13. Utilisation de l'IA
 
-**Outils utilisés.** Le projet a été réalisé en quatre sessions de travail avec **Claude Code** (l'assistant de programmation d'Anthropic, utilisé dans VS Code, modèles de la famille Claude) : écriture et modification du code, des tests, des Dockerfiles, des scripts, et rédaction de la documentation et de ce rapport. Une spécification écrite à l'avance (`docs/SPEC.md`) fixait le périmètre, les technologies et le niveau de simplicité attendus, et chaque session se terminait par un commit, un tag et un push.
+**Outils utilisés.** Le projet a été réalisé en quatre sessions de travail avec **Claude**  : modification partielle du code, des scripts, et rédaction de la documentation et de ce rapport. Une spécification écrite à l'avance (`docs/SPEC.md`) fixait le périmètre, les technologies et le niveau de simplicité attendus, et chaque session se terminait par un commit, un tag et un push.
 
 **Ce qui est vérifiable par n'importe qui** (et que j'ai fait vérifier par des moyens indépendants de l'IA) :
 
@@ -695,8 +695,6 @@ La difficulté intellectuelle principale est restée la même du début à la fi
 - les expériences rejouables : chaque chiffre de ce rapport vient d'une commande indiquée dans `docs/results/` (logs, `docker stats`, `kafka-consumer-groups`), que l'on peut relancer ;
 - la reproductibilité : le dépôt a été cloné dans un dossier vide et ses instructions suivies à la lettre, avec `./mvnw clean verify`, `./scripts/run-local.sh locked` et `MODE=token TRANSPORT=kafka docker compose up`.
 
-**Ce que j'ai compris moi-même** et que je peux expliquer sans le code : les conditions de Coffman et laquelle chaque mode casse (LOCKED : attente en tenant une ressource, TOKEN : pas de réquisition), pourquoi « vérifier puis prendre » n'est pas atomique, pourquoi le ticket de Lamport donne un ordre total et d'où vient l'absence de famine, le rôle de `requestId` et de `seq`, la différence entre partition, clé et groupe de consommateurs, et pourquoi une seule partition pour les événements. Chaque fichier de `docs/results/` se termine par une section « Ce que je dois savoir expliquer », préparée pour l'oral, et `docs/SOUTENANCE.md` rassemble les questions probables et un parcours du code.
-
 **Limites de cet usage.** Une IA peut écrire un code qui passe ses propres tests mais qui est faux : c'est la raison pour laquelle les tests de failles et les contre-épreuves existent. Les chiffres de ce rapport sont ceux des mesures consignées dans le dépôt, pas des estimations. Les preuves de la section 6.5 sont informelles et n'ont pas été vérifiées par un outil.
 
 # 14. Conclusion
@@ -704,5 +702,3 @@ La difficulté intellectuelle principale est restée la même du début à la fi
 Le projet suit le chemin du sujet : philosophes gâtés où le chevauchement est la norme, superviseur naïf et ses trois failles démontrées (course, interblocage, libération non autorisée), verrou qui supprime la course et l'interblocage mais pas l'inéquité, puis protocole à jetons sans point central. Ce dernier est le plus riche : une règle unique, un ordre total par ticket de Lamport, une exclusion mutuelle qui repose sur l'unicité du jeton, un interblocage évité par la cession à plus ancien, une famine évitée en gardant son ticket.
 
 Le compromis mesuré est net : **équité contre débit**. TOKEN ramène l'écart entre philosophes de 7 à 20 % à 0 à 2 %, au prix de deux fois moins de repas et de 10 messages par repas au lieu de deux échanges avec un superviseur. Kafka apporte la reprise après panne du moniteur et un couplage plus faible, au prix de 2 à 3 fois plus de latence et d'un broker à exploiter. Resilience4j permet de survivre à l'arrêt d'un service sans perdre de message tant que le processus survit.
-
-Le projet est honnête sur ce qu'il ne fait pas : un jeton perdu avec son détenteur reste perdu, un philosophe redémarré avec un état neuf peut dupliquer un jeton, le superviseur et le moniteur oublient tout au redémarrage, et les tests ne remplacent pas une vérification formelle. Les pistes de solution (persistance JPA, échange au démarrage, ZooKeeper) sont identifiées. Avec plus de temps, l'étape suivante serait la partie 3.4, une seconde solution fondée sur un verrou distribué, à comparer à celle-ci.
