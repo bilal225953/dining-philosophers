@@ -40,7 +40,7 @@ En plus du sujet, et parce que ces notions ont été vues en TP : Eureka (décou
 ## 2.1 Vue d'ensemble
 
 ```mermaid
-flowchart LR
+flowchart TB
     PH["5 philosophes<br/>:8100 à :8104"]
     MON["monitor-service<br/>H2, vérificateur, dashboard<br/>:8090"]
     SUP["supervisor-service<br/>naive, unsafe, locked<br/>:8080"]
@@ -77,7 +77,7 @@ La boucle est la même dans tous les modes (`PhilosopherLoop`) : réfléchir, `H
 
 ```mermaid
 classDiagram
-    direction LR
+    direction TB
     class PhilosopherLoop {
         +run()
     }
