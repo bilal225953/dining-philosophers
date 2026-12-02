@@ -10,7 +10,22 @@ Projet d'école (Master Informatique). Sujet : [docs/sujet.pdf](docs/sujet.pdf).
 | v2-supervisor | Parties 2, 3.1, 3.2 : superviseur naïf, sans verrou, avec verrou | oui |
 | v3-distributed | Partie 3.3 : protocole à jetons entre philosophes, sans superviseur (mode TOKEN) | oui |
 | v4-kafka-docker | Transport Kafka (événements, superviseur, jetons), Dockerfiles, Docker Compose | oui |
-| v5-final | Tests, résilience, rapport | non |
+| v5-final | Rapport (docs/rapport.pdf), préparation à l'oral, README vérifié sur un clone neuf | oui |
+
+## Démarrage rapide (vérifié sur un clone neuf)
+
+```bash
+git clone https://github.com/bilal225953/dining-philosophers.git
+cd dining-philosophers
+./mvnw clean verify                                   # 97 tests, environ 1 min 10 s la première fois
+./scripts/run-local.sh locked                         # dashboard : http://localhost:8090, Ctrl+C pour arrêter
+MODE=token TRANSPORT=kafka docker compose up --build  # Docker Desktop lancé ; 50 repas, 0 violation au bout d'environ 80 s
+docker compose down -v                                # toujours, entre deux lancements avec Kafka
+```
+
+Pour les commandes `docker compose`, les conteneurs continuent de tourner après les 50 repas (les philosophes affichent « fin » sur le dashboard) : arrêter avec `Ctrl+C` puis `docker compose down -v`, ou lancer avec `up -d --build` et suivre les logs avec `docker compose logs -f philosopher-0`. Les ports 8080, 8090, 8100 à 8104, 8761 et 9092 doivent être libres. Le premier `--build` télécharge les images et compile (environ 3 minutes), les suivants prennent quelques secondes.
+
+Rapport technique : [docs/rapport.pdf](docs/rapport.pdf) (source : [docs/rapport.md](docs/rapport.md), régénéré par `./scripts/build-rapport.sh` avec Docker). Préparation à l'oral : [docs/SOUTENANCE.md](docs/SOUTENANCE.md).
 
 ## Architecture (parties 1 à 3.2 ; le mode TOKEN est décrit plus bas)
 
@@ -111,7 +126,7 @@ Docker Desktop : 4 Go de mémoire suffisent (Settings, Resources). Le `docker-co
 ## Lancer
 
 ```bash
-./mvnw verify                      # compile et lance tous les tests
+./mvnw clean verify                # compile et lance les 97 tests
 ./scripts/run-local.sh             # mode spoiled : Eureka + moniteur + 5 philosophes
 ./scripts/run-local.sh naive       # + superviseur naive : interblocage visible en une vingtaine de secondes
 ./scripts/run-local.sh unsafe      # + superviseur unsafe : violations en rouge
