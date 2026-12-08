@@ -7,7 +7,7 @@ Document personnel d'entraînement. Rapport complet : [rapport.md](rapport.md) (
 | Sujet | Chiffre |
 |---|---|
 | Philosophes, fourchettes | N = 5 |
-| Tests | **97** tests, 21 classes, tous verts ; `./mvnw clean verify` : environ 1 min 7 s sur un clone neuf |
+| Tests | **97** tests, 21 classes, tous verts ; `./mvnw clean verify` : environ 1 min 7 s sur un clone neuf (branche `ameliorations` : **114** tests, 23 classes) |
 | Code | environ 2 900 lignes de Java, 5 modules |
 | Ports | Eureka 8761, superviseur 8080, moniteur 8090, philosophes 8100 à 8104 |
 | Double attribution en UNSAFE (50 repas réels) | 2 à 4 violations selon l'exécution |
@@ -24,7 +24,7 @@ Document personnel d'entraînement. Rapport complet : [rapport.md](rapport.md) (
 | Kafka : 3 partitions pour les événements | 14 fausses violations (0 vraie) |
 | Arrêt du moniteur | lag 23, puis 156 après 40 s, puis 0 douze secondes après le redémarrage (210 événements rattrapés) |
 | HTTP contre Kafka | 200 repas TOKEN : 2,8 s en HTTP, 6,6 s en Kafka (2 à 3 fois plus lent) |
-| Mémoire Docker | limites cumulées 3 320 Mo, consommation réelle 2,3 à 2,5 Go, JVM `-Xmx160m`, Kafka `-Xmx384m` |
+| Mémoire Docker | limites cumulées 3 320 Mo, consommation réelle 2,3 à 2,5 Go, JVM `-Xmx160m`, Kafka `-Xmx384m` (branche `ameliorations` : philosophes à 384 Mo, Kafka à 576 Mo, 3 576 Mo au total) |
 | Premier build Docker | 2 min 38 s (4 images) |
 | **Après le rendu** (branche `ameliorations`) | |
 | Persistance : test aléatoire | 300 exécutions x 400 étapes avec arrêts brutaux : 0 jeton dupliqué, 0 violation, 0 jeton perdu ; sans la base : 297/300 dupliquent, 599 violations |
@@ -144,7 +144,7 @@ Effet de convoi. Si l'ordre d'arrivée forme une chaîne de voisins (P0, P1, P2.
 Non : 297 à 461 repas en 3 s contre 530 à 611 pour NEIGHBOR. Explication : la file ne dit que qui demande maintenant, pas qui demandera ; à égalité tout le monde choisit le plus petit numéro ; et une paire non voisine partage ses fourchettes avec plus de philosophes, donc moins de repas en parallèle (ROTATING perd aussi 25 %).
 
 **36. Que vérifie la CI ?**
-`.github/workflows/ci.yml` lance `./mvnw verify` sur Java 21 (Temurin) à chaque push, sur toutes les branches. Pas de Docker : les tests Kafka utilisent un broker embarqué. Le badge du README montre l'état de la branche `ameliorations`.
+`.github/workflows/ci.yml` lance `./mvnw verify` sur Java 21 (Temurin) à chaque push, sur toutes les branches. Pas de Docker : les tests Kafka utilisent un broker embarqué. Le badge du README montre l'état de la branche `ameliorations`. Premier passage vert : 2 min 54 s pour l'étape `./mvnw verify` sur un runner `ubuntu-latest`.
 
 ### Questions bonus (si le temps le permet)
 

@@ -760,18 +760,18 @@ FAIR atteint l'équité de TOKEN en gardant un superviseur. Son débit est **bim
 
 ## 14.5 Intégration continue
 
-`.github/workflows/ci.yml` lance `./mvnw verify` sur Java 21 (Temurin, avec le cache Maven) à chaque push, sur toutes les branches, et garde les rapports de tests en cas d'échec. Il n'y a ni Docker ni Kafka à installer : les tests Kafka utilisent un broker embarqué. Un badge en tête du README montre l'état de la branche. [[DEMO-CI]]
+`.github/workflows/ci.yml` lance `./mvnw verify` sur Java 21 (Temurin, avec le cache Maven) à chaque push, sur toutes les branches, et garde les rapports de tests en cas d'échec. Il n'y a ni Docker ni Kafka à installer : les tests Kafka utilisent un broker embarqué. Un badge en tête du README montre l'état de la branche. Premier passage, sur le commit `3ef26e8` de la branche `ameliorations` : **succès**, étape `./mvnw verify` en 2 min 54 s sur un runner `ubuntu-latest` (dépendances Maven téléchargées, le cache n'existant pas encore). En local, depuis une copie propre du dépôt, la même commande passe en 2 min 5 s.
 
 ## 14.6 Bilan chiffré
 
 | | Avant (v5-final) | Après (v6-ameliorations) |
 |------------------------------------|------------------------|------------------------|
-| Tests | 97, `clean verify` en environ 1 min 10 s | 114 (7 + 17 + 17 + 73), `clean verify` en [[DUREE]] |
+| Tests | 97, `clean verify` en environ 1 min 10 s | 114 (7 + 17 + 17 + 73), `clean verify` en 2 min 5 s |
 | Jeton dupliqué au redémarrage | possible (297 exécutions sur 300 au hasard) | 0 sur 300, `kill -9` compris |
 | 30 % de messages perdus | non testé | 200 repas, 0 violation |
 | Écart d'équité avec superviseur | 7 à 12 % (LOCKED) | 0 à 2 % (FAIR) |
 | Retry caché d'HttpClient 5 | 1 s de plus par réponse 503 | désactivé |
-| CI | aucune | GitHub Actions, Java 21, à chaque push |
+| CI | aucune | GitHub Actions, Java 21, à chaque push : premier passage vert en 2 min 54 s |
 
 *Tableau 15. Avant et après les améliorations.*
 

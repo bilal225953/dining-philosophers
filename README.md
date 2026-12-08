@@ -22,7 +22,7 @@ La branche `main` est la version rendue. Les améliorations faites après le ren
 ```bash
 git clone https://github.com/bilal225953/dining-philosophers.git
 cd dining-philosophers
-./mvnw clean verify                                   # 97 tests, environ 1 min 10 s la première fois
+./mvnw clean verify                                   # 114 tests (branche ameliorations ; 97 sur main), environ 2 min
 ./scripts/run-local.sh locked                         # dashboard : http://localhost:8090, Ctrl+C pour arrêter
 MODE=token TRANSPORT=kafka docker compose up --build  # Docker Desktop lancé ; 50 repas, 0 violation au bout d'environ 80 s
 docker compose down -v                                # toujours, entre deux lancements avec Kafka
@@ -127,12 +127,12 @@ Le comportement par mode est dans l'interface `ForkStrategy` (pattern Strategy) 
 - Docker Desktop (pour Kafka et pour `docker compose`). Sur Mac Apple Silicon, toutes les images utilisées existent en arm64 (`apache/kafka`, `eclipse-temurin`).
 - rien d'autre : le wrapper Maven (`./mvnw`) télécharge Maven. Il n'y a ni Maven, ni Kafka, ni Docker Compose à installer à part (Compose est inclus dans Docker Desktop).
 
-Docker Desktop : 4 Go de mémoire suffisent (Settings, Resources). Le `docker-compose.yml` complet, Kafka compris, consomme environ 2,3 à 2,5 Go (`docker stats`) pour des limites cumulées de 3,3 Go.
+Docker Desktop : 4 Go de mémoire suffisent (Settings, Resources). Le `docker-compose.yml` complet, Kafka compris, consommait environ 2,3 à 2,5 Go (`docker stats`) pour des limites cumulées de 3,3 Go. Sur la branche `ameliorations`, JPA et H2 ajoutent 50 à 80 Mo par philosophe : limite des philosophes portée à 384 Mo, Kafka ramené à 576 Mo, limites cumulées de 3 576 Mo, environ 2,9 Go mesurés (cache de fichiers de Kafka compris).
 
 ## Lancer
 
 ```bash
-./mvnw clean verify                # compile et lance les 97 tests
+./mvnw clean verify                # compile et lance les 114 tests (97 sur main)
 ./scripts/run-local.sh             # mode spoiled : Eureka + moniteur + 5 philosophes
 ./scripts/run-local.sh naive       # + superviseur naive : interblocage visible en une vingtaine de secondes
 ./scripts/run-local.sh unsafe      # + superviseur unsafe : violations en rouge
