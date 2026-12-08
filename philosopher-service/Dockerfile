@@ -13,6 +13,9 @@ RUN --mount=type=cache,target=/root/.m2 \
 # Étape 2 : seulement le JRE et le jar, sans Maven ni sources.
 FROM eclipse-temurin:21-jre
 RUN useradd --system --no-create-home app
+# mode TOKEN : la base H2 du philosophe va dans /data, monté sur un volume par docker-compose.yml.
+# Le dossier appartient à app : un volume neuf reprend ce propriétaire, l'utilisateur app peut y écrire.
+RUN mkdir /data && chown app /data
 WORKDIR /app
 COPY --from=build /src/philosopher-service/target/philosopher-service-*.jar app.jar
 USER app

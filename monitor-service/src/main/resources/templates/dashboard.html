@@ -69,6 +69,8 @@
         <tr><th>Fourchette</th><th th:each="o, it : ${supervisor.owners()}" th:text="'F' + ${it.index}">F0</th></tr>
         <tr><td>Tenue par</td><td th:each="o : ${supervisor.owners()}" th:text="${o == null} ? 'libre' : 'P' + ${o}">P0</td></tr>
     </table>
+    <p th:if="${supervisor.waiting() != null and supervisor.mode() == 'fair'}">File d'attente (ordre d'arrivée) :
+        <span th:text="${#lists.isEmpty(supervisor.waiting())} ? 'vide' : ${supervisor.waiting()}">[0, 2]</span></p>
 </div>
 
 <div th:if="${token}">

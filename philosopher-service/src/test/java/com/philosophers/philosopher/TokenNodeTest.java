@@ -227,7 +227,7 @@ class TokenNodeTest {
         verify(outbox, never()).send(eq(2), argThat(m -> m instanceof TokenMessage));
 
         // P0 a fini : F1 revient, je mange
-        receive(new ReleaseMessage("r-0-1", 0, 70));
+        receive(new ReleaseMessage("r-0-1", 0, 1, 70));
         receive(new TokenMessage(1, 2, 0, 1, 71));
         assertEquals("EATING", p1.snapshot().state());
     }
@@ -246,7 +246,7 @@ class TokenNodeTest {
     @Test
     void requestArrivingAfterItsReleaseIsIgnored() {
         RequestMessage fromP0 = request(0, 4, 0, 1);
-        receive(new ReleaseMessage(fromP0.requestId(), 0, 6));   // le release a doublé la demande
+        receive(new ReleaseMessage(fromP0.requestId(), 0, fromP0.ts(), 6));   // le release a doublé la demande
         receive(fromP0);
 
         assertTrue(p1.snapshot().queue().isEmpty());
@@ -283,13 +283,13 @@ class TokenNodeTest {
         receive(new TokenMessage(4, 1, 4, 1, 200));
         assertTrue(clock.get() > 200, "jeton");
 
-        receive(new ReleaseMessage("r-3-100", 3, 300));
+        receive(new ReleaseMessage("r-3-100", 3, 100, 300));
         assertTrue(clock.get() > 300, "release");
     }
 
     @Test
     void sentTokenCarriesAClockGreaterThanEverythingSeenBefore() {
-        receive(new ReleaseMessage("x", 4, 500));   // horloge > 500
+        receive(new ReleaseMessage("x", 4, 0, 500));   // horloge > 500
         receive(request(0, 3, 0, 1));
 
         verify(outbox).send(eq(0), argThat(m -> m instanceof TokenMessage t && t.lamport() > 500));

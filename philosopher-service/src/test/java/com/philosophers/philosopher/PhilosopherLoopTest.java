@@ -2,6 +2,7 @@ package com.philosophers.philosopher;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
@@ -14,6 +15,7 @@ import static org.mockito.Mockito.when;
 import com.philosophers.common.EventType;
 import com.philosophers.common.LamportClock;
 import com.philosophers.common.PhilosopherEvent;
+import com.philosophers.common.RequestMessage;
 import com.philosophers.philosopher.ForkAssignment.Assignment;
 import com.philosophers.philosopher.PhilosopherProperties.Mode;
 import com.philosophers.philosopher.PhilosopherProperties.Range;
@@ -163,5 +165,37 @@ class PhilosopherLoopTest {
         assertArrayEquals(new int[] {1, 4}, rotating.forksFor(3));
         assertArrayEquals(new int[] {1, 0}, rotating.forksFor(4));
         assertArrayEquals(new int[] {1, 2}, rotating.forksFor(5));
+    }
+
+    /** LEAST_CONTENDED : P1 garde F1 et prend la fourchette la moins demandée de sa file ; égalité : la plus petite. */
+    @Test
+    void forkAssignmentLeastContendedCountsTheRequestsInTheQueue() {
+        PhilosopherProperties props = new PhilosopherProperties(
+                1, 5, 10, new Range(1, 1), new Range(1, 1), Mode.TOKEN, 1, 0, 1);
+        TokenNode node = new TokenNode(1, 5, new LamportClock(), (to, message) -> { });
+        ForkAssignment leastContended = new ForkAssignment(props, Assignment.LEAST_CONTENDED, node);
+
+        // file vide : tout vaut 0, la plus petite autre que F1 est F0
+        assertArrayEquals(new int[] {1, 0}, leastContended.forksFor(1));
+
+        // demandes : F0 x2, F4 x2, F2 x1, F3 x1 -> F2 et F3 à égalité, on prend F2
+        node.deliver(new RequestMessage("a", 0, 5, List.of(0, 4)));
+        node.deliver(new RequestMessage("b", 4, 6, List.of(4, 0)));
+        node.deliver(new RequestMessage("c", 2, 7, List.of(2, 3)));
+        node.processPending();
+        assertArrayEquals(new int[] {1, 2}, leastContended.forksFor(2));
+
+        // une demande de plus pour F2 : F3 devient la moins demandée
+        node.deliver(new RequestMessage("d", 3, 8, List.of(3, 2)));
+        node.deliver(new RequestMessage("e", 2, 9, List.of(2, 0)));
+        node.processPending();
+        assertArrayEquals(new int[] {1, 3}, leastContended.forksFor(3));
+    }
+
+    @Test
+    void leastContendedNeedsTheTokenProtocol() {
+        PhilosopherProperties props = new PhilosopherProperties(
+                1, 5, 10, new Range(1, 1), new Range(1, 1), Mode.LOCKED, 1, 0, 1);
+        assertThrows(IllegalStateException.class, () -> new ForkAssignment(props, Assignment.LEAST_CONTENDED));
     }
 }

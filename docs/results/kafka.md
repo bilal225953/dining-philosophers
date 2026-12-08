@@ -77,8 +77,8 @@ Les voisins ont continué à publier des demandes et des jetons dans `philosophe
 
 Limites, valables en HTTP et en Kafka :
 
-- Kafka garde les **messages**, pas l'**état**. L'état du `TokenNode` (jetons détenus, file des demandes) est en mémoire. `docker pause` le conserve ; `docker stop` suivi de `docker start` le remet à zéro : le philosophe croit à nouveau détenir son jeton initial alors qu'il l'a peut-être cédé, et le jeton qu'il détenait est perdu. C'est la limite déjà documentée ("le crash du détenteur d'un jeton fait perdre ce jeton"), Kafka ne la supprime pas.
-- Le message est retiré de la file de Kafka (offset validé) dès qu'il est déposé dans la file mémoire du `TokenNode`. Un crash entre les deux le perd.
+- Kafka garde les **messages**, pas l'**état**. L'état du `TokenNode` (jetons détenus, file des demandes) est en mémoire. `docker pause` le conserve ; `docker stop` suivi de `docker start` le remet à zéro : le philosophe croit à nouveau détenir son jeton initial alors qu'il l'a peut-être cédé, et le jeton qu'il détenait est perdu. C'est la limite déjà documentée ("le crash du détenteur d'un jeton fait perdre ce jeton"), Kafka ne la supprime pas. *Corrigé après le rendu (branche `ameliorations`) : l'état est sauvegardé dans H2 sur un volume Docker et rechargé au démarrage, voir [protocole-tokens.md](../protocole-tokens.md).*
+- Le message est retiré de la file de Kafka (offset validé) dès qu'il est déposé dans la file mémoire du `TokenNode`. Un crash entre les deux le perd. *Corrigé après le rendu : le listener attend que le message soit traité et l'état sauvegardé avant de rendre la main, l'offset n'est validé qu'après.*
 - Pour la même raison, Kafka garde aussi les messages d'un lancement précédent : `run-local.sh ... kafka` supprime les topics au démarrage, et on utilise `docker compose down -v` entre deux lancements.
 - Non mesuré ici : une pause plus longue que `session.timeout.ms` (45 s par défaut) fait sortir le consommateur du groupe. Il rejoint à la reprise et repart de l'offset validé, d'après la documentation de Kafka.
 

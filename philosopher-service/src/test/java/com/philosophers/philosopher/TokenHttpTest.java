@@ -1,6 +1,7 @@
 package com.philosophers.philosopher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,17 +18,25 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestTemplate;
 
 /**
  * Mode TOKEN de bout en bout, avec le vrai transport HTTP : 5 applications philosophe
@@ -42,11 +51,15 @@ class TokenHttpTest {
     private final List<ConfigurableApplicationContext> contexts = new ArrayList<>();
     private final RecordingMonitor monitor = new RecordingMonitor();
     private final AtomicInteger finished = new AtomicInteger();
+    private final List<String[]> philosopherArgs = new ArrayList<>();
+    private final Map<Integer, Thread> loops = new HashMap<>();
+    private int[] ports;
     private HttpServer fakeMonitor;
 
     @AfterEach
     void tearDown() {
         Faults.mode = Faults.Mode.NONE;
+        loops.values().forEach(Thread::interrupt);
         contexts.forEach(ConfigurableApplicationContext::close);
         if (fakeMonitor != null) {
             fakeMonitor.stop(0);
@@ -115,9 +128,10 @@ class TokenHttpTest {
     }
 
     /** Lance n philosophes TOKEN (sans démarrer leur boucle). faultyId reçoit l'injection de pannes (-1 : aucun). */
-    private void startPhilosophers(int n, int meals, String think, String eat, int faultyId) throws IOException {
+    private void startPhilosophers(int n, int meals, String think, String eat, int faultyId, String... extra)
+            throws IOException {
         int monitorPort = startFakeMonitor();
-        int[] ports = new int[n];
+        ports = new int[n];
         for (int id = 0; id < n; id++) {
             ports[id] = freePort();
         }
@@ -150,18 +164,28 @@ class TokenHttpTest {
                 args.add("--spring.cloud.discovery.client.simple.instances.philosopher-service[" + k
                         + "].metadata.philosopherId=" + k);
             }
+            for (String option : extra) {
+                args.add(option.replace("{id}", String.valueOf(id)));
+            }
+            philosopherArgs.add(args.toArray(String[]::new));
             SpringApplicationBuilder app = id == faultyId
                     ? new SpringApplicationBuilder(PhilosopherApplication.class, Faults.class)
                     : new SpringApplicationBuilder(PhilosopherApplication.class);
-            contexts.add(app.run(args.toArray(String[]::new)));
+            contexts.add(app.run(philosopherArgs.get(id)));
         }
     }
 
     /** Démarre toutes les boucles en même temps : tout le monde a faim dès le départ. */
     private void startLoops() {
-        for (ConfigurableApplicationContext ctx : contexts) {
-            new Thread(ctx.getBean(PhilosopherLoop.class)::run).start();
+        for (int id = 0; id < contexts.size(); id++) {
+            startLoop(id);
         }
+    }
+
+    private void startLoop(int id) {
+        Thread loop = new Thread(contexts.get(id).getBean(PhilosopherLoop.class)::run, "loop-P" + id);
+        loops.put(id, loop);
+        loop.start();
     }
 
     private boolean waitAllFinished(int n, long timeoutMs) throws InterruptedException {
@@ -187,6 +211,113 @@ class TokenHttpTest {
         assertTrue(waitAllFinished(5, 60_000), "les 5 philosophes finissent : pas d'interblocage");
         assertEquals(200, sum(monitor.mealsPerPhilosopher()));
         assertEquals(0, monitor.violationsInLamportOrder());
+
+        // sans le profil "chaos", les routes d'injection de pannes n'existent pas
+        HttpClientErrorException notFound = assertThrows(HttpClientErrorException.class, () -> new RestTemplate()
+                .postForObject("http://localhost:" + ports[0] + "/admin/drop-rate?p=0.3", null, String.class));
+        assertEquals(404, notFound.getStatusCode().value());
+    }
+
+    // ===================== persistance des jetons (H2 sur fichier) =====================
+
+    /** Lit dans le fichier H2 de P2 (application arrêtée) la ligne de la fourchette F2. */
+    private static String tokenRowInFile(Path db, int fork) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:h2:file:" + db);
+             ResultSet row = c.createStatement().executeQuery(
+                     "select seq, status, sent_to from fork_tokens where fork_id = " + fork)) {
+            assertTrue(row.next(), "la base de P2 connaît F" + fork);
+            return row.getString("status") + " seq=" + row.getLong("seq") + " to=P" + row.getInt("sent_to");
+        }
+    }
+
+    /**
+     * Consigne : arrêter puis redémarrer P2 pendant qu'il a donné son jeton. Chaque philosophe a sa
+     * base H2 sur fichier. P2 relancé (même port, même fichier) recharge son état : il ne recrée pas F2.
+     * Tout le monde finit, sans violation, et à la fin chaque fourchette a exactement un jeton.
+     */
+    @Test
+    void restartedPhilosopherReloadsItsTokensFromItsH2File(@TempDir Path dir) throws Exception {
+        startPhilosophers(5, 20, "5-20", "5-20", -1,
+                "--spring.datasource.url=jdbc:h2:file:" + dir + "/philosopher-{id};WRITE_DELAY=0");
+        startLoops();
+        TokenNode p2 = contexts.get(2).getBean(TokenNode.class);
+
+        // attendre le moment où P2 réfléchit après avoir donné F2
+        long deadline = System.currentTimeMillis() + 20_000;
+        while (!("THINKING".equals(p2.snapshot().state()) && !p2.snapshot().tokens().containsKey(2))) {
+            assertTrue(System.currentTimeMillis() < deadline, "P2 finit par donner F2");
+            Thread.sleep(1);
+        }
+        loops.get(2).interrupt();
+        contexts.get(2).close();   // arrêt de P2 : son état en mémoire est perdu, son fichier reste
+        String saved = tokenRowInFile(dir.resolve("philosopher-2"), 2);
+        System.out.println("[persistance] base de P2 à l'arrêt, F2 : " + saved);
+        assertTrue(saved.startsWith("IN_TRANSIT"), "P2 sait qu'il a donné F2 : " + saved);
+        long givenSeq = Long.parseLong(saved.replaceAll(".*seq=(\\d+).*", "$1"));
+
+        Thread.sleep(1000);   // les autres continuent ; leurs messages pour P2 attendent (retry, remise en file)
+        contexts.set(2, new SpringApplicationBuilder(PhilosopherApplication.class).run(philosopherArgs.get(2)));
+        Long f2 = contexts.get(2).getBean(TokenNode.class).snapshot().tokens().get(2);
+        assertTrue(f2 == null || f2 > givenSeq, "P2 relancé ne recrée pas F2 (seq 0) : " + f2);
+        startLoop(2);
+
+        assertTrue(waitAllFinished(5, 60_000), "P2 relancé et les autres finissent leurs repas");
+        assertEquals(0, monitor.violationsInLamportOrder());
+        assertEquals(0, violationsInArrivalOrder());
+        // au calme, chaque fourchette a exactement un jeton : ni perdu, ni dupliqué
+        deadline = System.currentTimeMillis() + 5000;
+        while (!oneTokenPerFork() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertTrue(oneTokenPerFork(), "un jeton par fourchette à la fin");
+    }
+
+    private boolean oneTokenPerFork() {
+        int[] holders = new int[5];
+        for (ConfigurableApplicationContext ctx : contexts) {
+            ctx.getBean(TokenNode.class).snapshot().tokens().keySet().forEach(f -> holders[f]++);
+        }
+        return java.util.Arrays.stream(holders).allMatch(h -> h == 1);
+    }
+
+    private int violationsInArrivalOrder() {
+        com.philosophers.monitor.ForkConflictVerifier verifier = new com.philosophers.monitor.ForkConflictVerifier();
+        monitor.inArrivalOrder().forEach(verifier::onEvent);
+        return verifier.getViolations().size();
+    }
+
+    // ===================== injection de pannes (profil chaos) =====================
+
+    /**
+     * Consigne : 30 % des messages perdus, 200 repas, zéro violation. Les 5 philosophes ont le profil
+     * "chaos" ; on règle la perte par la vraie route POST /admin/drop-rate. Une moitié des pertes
+     * supprime le message, l'autre supprime la réponse (message traité, donc renvoyé en double).
+     */
+    @Test
+    void thirtyPercentOfLostMessagesStillGive200MealsWithoutViolation() throws Exception {
+        startPhilosophers(5, 40, "0-2", "0-2", -1, "--spring.profiles.active=chaos");
+        RestTemplate http = new RestTemplate();
+        for (int port : ports) {
+            http.postForObject("http://localhost:" + port + "/admin/drop-rate?p=0.3", null, String.class);
+        }
+        startLoops();
+
+        assertTrue(waitAllFinished(5, 100_000), "les 5 philosophes finissent malgré les pertes");
+        assertEquals(200, sum(monitor.mealsPerPhilosopher()));
+        assertEquals(0, monitor.violationsInLamportOrder());
+
+        long received = 0;
+        long lostRequests = 0;
+        long lostReplies = 0;
+        for (ConfigurableApplicationContext ctx : contexts) {
+            Chaos.State state = ctx.getBean(Chaos.class).state();
+            received += state.received();
+            lostRequests += state.lostRequests();
+            lostReplies += state.lostReplies();
+        }
+        System.out.printf("[chaos] %d messages reçus, %d perdus avant traitement, %d réponses perdues (%.0f %%)%n",
+                received, lostRequests, lostReplies, 100.0 * (lostRequests + lostReplies) / received);
+        assertTrue(lostRequests > 0 && lostReplies > 0, "des messages et des réponses ont été perdus");
     }
 
     /**

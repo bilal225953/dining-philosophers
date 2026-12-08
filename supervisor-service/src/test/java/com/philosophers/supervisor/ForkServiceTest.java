@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Timeout;
 class ForkServiceTest {
 
     private static ForkService service(Mode mode) {
-        return new ForkService(new SupervisorProperties(mode, 5, 200), new LamportClock());
+        return new ForkService(new SupervisorProperties(mode, 5, 200, 3000), new LamportClock());
     }
 
     private static ForkRequest req(int philosopher, long lamport, Integer... forks) {
@@ -147,5 +147,66 @@ class ForkServiceTest {
         assertEquals("locked", s.state().mode());
         assertEquals(java.util.Arrays.asList(0, 0, null, 3, 3), s.state().owners());
         assertEquals(List.of(3, 0), s.state().servedOrder());
+    }
+
+    // ---------- fair ----------
+
+    /**
+     * P0 attend F1, que P1 tient. P1 rend ses fourchettes et redemande tout de suite.
+     * locked : P1 repasse devant P0 (celui qui redemande au bon moment gagne).
+     * fair : P0 est arrivé avant et attend F1, donc P1 attend son tour.
+     */
+    private static boolean greedyNeighborOvertakes(Mode mode) {
+        ForkService s = service(mode);
+        assertTrue(s.takePair(req(1, 1, 1, 2)).success());
+        assertFalse(s.takePair(req(0, 2, 0, 1)).success());   // P0 attend F1
+        s.releasePair(req(1, 3, 1, 2));
+        return s.takePair(req(1, 4, 1, 2)).success();           // P1 redemande aussitôt
+    }
+
+    @Test
+    void lockedLetsAGreedyNeighborOvertake() {
+        assertTrue(greedyNeighborOvertakes(Mode.LOCKED));
+    }
+
+    @Test
+    void fairServesTheWaitingPhilosopherFirst() {
+        assertFalse(greedyNeighborOvertakes(Mode.FAIR));
+    }
+
+    @Test
+    void fairServesInArrivalOrderButKeepsDisjointPhilosophersParallel() {
+        ForkService s = service(Mode.FAIR);
+        assertTrue(s.takePair(req(1, 1, 1, 2)).success());
+        assertFalse(s.takePair(req(0, 2, 0, 1)).success());   // P0 en file, attend F1
+        assertTrue(s.takePair(req(3, 3, 3, 4)).success(), "P3 ne partage rien avec P0 : servi tout de suite");
+        assertFalse(s.takePair(req(2, 4, 2, 3)).success());   // P2 attend F2 (P1) et F3 (P3)
+        assertFalse(s.takePair(req(4, 5, 4, 0)).success());   // P4 attend F4 (P3) et F0, que P0 attend avant lui
+        assertEquals(List.of(0, 2, 4), s.state().waiting());
+
+        s.releasePair(req(1, 6, 1, 2));
+        assertTrue(s.takePair(req(0, 7, 0, 1)).success(), "P0, premier arrivé, est servi");
+        assertEquals(List.of(2, 4), s.state().waiting());
+    }
+
+    @Test
+    void fairRemovesASilentPhilosopherFromTheQueue() throws InterruptedException {
+        ForkService s = new ForkService(new SupervisorProperties(Mode.FAIR, 5, 0, 100), new LamportClock());
+        assertTrue(s.takePair(req(1, 1, 1, 2)).success());
+        assertFalse(s.takePair(req(0, 2, 0, 1)).success());   // P0 en file... puis ne redemande plus
+        s.releasePair(req(1, 3, 1, 2));
+
+        assertFalse(s.takePair(req(4, 4, 4, 0)).success(), "P4 attend : P0, arrivé avant, veut F0");
+        Thread.sleep(150);
+        assertTrue(s.takePair(req(4, 5, 4, 0)).success(), "P0 silencieux depuis 150 ms est retiré : P4 est servi");
+        assertEquals(List.of(), s.state().waiting());
+    }
+
+    @Test
+    void fairRefusesReleaseByNonOwnerLikeLocked() {
+        ForkService s = service(Mode.FAIR);
+        assertTrue(s.takePair(req(0, 1, 0, 1)).success());
+        assertFalse(s.releasePair(req(1, 2, 1, 2)).success());
+        assertEquals(0, s.ownerOf(1));
     }
 }

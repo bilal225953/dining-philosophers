@@ -6,7 +6,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.core.KafkaTemplate;
 
-/** Mode TOKEN seulement : le nœud du protocole et son envoi (HTTP ou Kafka, selon philosopher.transport). */
+/**
+ * Mode TOKEN seulement : le nœud du protocole, son envoi (HTTP ou Kafka, selon philosopher.transport)
+ * et sa sauvegarde (H2 sur fichier).
+ */
 @Configuration
 @ConditionalOnProperty(name = "philosopher.mode", havingValue = "TOKEN")
 public class TokenConfig {
@@ -25,8 +28,15 @@ public class TokenConfig {
         return new KafkaOutbox(props.id(), kafka, props.unavailableWaitMs());
     }
 
+    /** Jetons, seq et demandes en attente dans H2 sur fichier (spring.datasource.url). */
+    @Bean
+    public TokenStore tokenStore(TokenRepository tokens, PendingRequestRepository requests) {
+        return new JpaTokenStore(tokens, requests);
+    }
+
     @Bean(initMethod = "start", destroyMethod = "stop")
-    public TokenNode tokenNode(PhilosopherProperties props, LamportClock clock, TokenNode.Outbox outbox) {
-        return new TokenNode(props.id(), props.count(), clock, outbox);
+    public TokenNode tokenNode(PhilosopherProperties props, LamportClock clock, TokenNode.Outbox outbox,
+                               TokenStore store) {
+        return new TokenNode(props.id(), props.count(), clock, outbox, store);
     }
 }

@@ -22,7 +22,7 @@ class TokenTable {
             network.nodes.add(node);
             node.start();
             loops.add(new PhilosopherLoop(props, new TokenForkStrategy(node),
-                    new ForkAssignment(props, assignment), monitor, clock));
+                    new ForkAssignment(props, assignment, node), monitor, clock));
         }
     }
 

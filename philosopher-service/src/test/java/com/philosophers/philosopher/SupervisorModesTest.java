@@ -40,7 +40,7 @@ class SupervisorModesTest {
     private static final int[][] NEIGHBOR_FORKS = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}};
 
     private static ForkService supervisor(SupervisorProperties.Mode mode, long unsafeDelayMs) {
-        return new ForkService(new SupervisorProperties(mode, 5, unsafeDelayMs), new LamportClock());
+        return new ForkService(new SupervisorProperties(mode, 5, unsafeDelayMs, 3000), new LamportClock());
     }
 
     private static PhilosopherProperties props(int id, Mode mode, long naivePauseMs) {

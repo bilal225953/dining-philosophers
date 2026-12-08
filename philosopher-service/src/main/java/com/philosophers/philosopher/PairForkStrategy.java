@@ -6,9 +6,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Modes UNSAFE (partie 3.1) et LOCKED (partie 3.2) : le philosophe demande ses deux fourchettes
+ * Modes UNSAFE (partie 3.1), LOCKED (partie 3.2) et FAIR : le philosophe demande ses deux fourchettes
  * d'un coup (take-pair) et réessaie tant que c'est refusé.
- * Le code est le même dans les deux modes : c'est le superviseur qui est sûr (locked) ou non (unsafe).
+ * Le code est le même dans les trois modes : c'est le superviseur qui est sûr (locked), sûr et
+ * équitable (fair) ou non (unsafe). En fair, chaque nouvel essai garde la place du philosophe dans
+ * la file du superviseur ; ne plus réessayer pendant supervisor.fair-timeout-ms la lui fait perdre.
  */
 public class PairForkStrategy extends SupervisedForkStrategy {
 

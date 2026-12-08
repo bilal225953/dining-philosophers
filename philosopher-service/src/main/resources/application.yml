@@ -6,6 +6,15 @@ server:
 spring:
   application:
     name: philosopher-service
+  # Mode TOKEN : jetons, seq et demandes en attente sauvegardés dans H2 sur fichier, un par philosophe.
+  # WRITE_DELAY=0 : chaque transaction validée est écrite tout de suite dans le fichier. Sans cela,
+  # H2 attend jusqu'à 500 ms, et un kill -9 juste après une écriture la perd (mesuré : base vide).
+  datasource:
+    url: jdbc:h2:file:${philosopher.data-dir}/philosopher-${philosopher.id};WRITE_DELAY=0
+  jpa:
+    hibernate:
+      ddl-auto: update     # les tables et leur contenu survivent au redémarrage
+    open-in-view: false
 
 philosopher:
   id: 0
@@ -24,6 +33,7 @@ philosopher:
   unavailable-wait-ms: 2000 # superviseur (ou voisin en TOKEN) injoignable : attente avant de réessayer
   connect-timeout-ms: 2000  # délais du RestTemplate (superviseur, moniteur, autres philosophes)
   read-timeout-ms: 3000
+  data-dir: ./data          # TOKEN : dossier de la base H2 (en Docker : un volume)
 
 forks:
   assignment: NEIGHBOR   # NEIGHBOR | ROTATING

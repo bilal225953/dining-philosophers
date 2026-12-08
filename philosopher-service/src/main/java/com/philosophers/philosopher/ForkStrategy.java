@@ -2,7 +2,7 @@ package com.philosophers.philosopher;
 
 /**
  * Pattern Strategy : comment un philosophe obtient et rend ses fourchettes.
- * Une implémentation par mode (SPOILED, NAIVE, UNSAFE, LOCKED, TOKEN).
+ * Une implémentation par mode (SPOILED, NAIVE, UNSAFE, LOCKED et FAIR, TOKEN).
  */
 public interface ForkStrategy {
 

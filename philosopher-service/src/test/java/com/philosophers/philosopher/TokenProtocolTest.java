@@ -3,7 +3,9 @@ package com.philosophers.philosopher;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.philosophers.common.EventType;
 import com.philosophers.common.LamportClock;
+import com.philosophers.common.PhilosopherEvent;
 import com.philosophers.common.ProtocolMessage;
 import com.philosophers.philosopher.ForkAssignment.Assignment;
 import com.philosophers.philosopher.PhilosopherProperties.Mode;
@@ -57,6 +59,41 @@ class TokenProtocolTest {
         assertEquals(5, finished);
         assertEquals(200, sum(table.monitor.mealsPerPhilosopher()));
         assertEquals(0, table.monitor.violationsInLamportOrder());
+    }
+
+    /** Chaque philosophe garde Fi et prend la seconde fourchette la moins demandée dans sa file. */
+    @Test
+    void leastContendedAssignmentEats200MealsWithoutViolation() throws InterruptedException {
+        TokenTable table = new TokenTable(5, 40, FAST, FAST, Assignment.LEAST_CONTENDED);
+
+        int finished = table.runAll(30_000);
+
+        assertEquals(5, finished);
+        assertEquals(200, sum(table.monitor.mealsPerPhilosopher()));
+        assertEquals(0, table.monitor.violationsInLamportOrder());
+    }
+
+    /**
+     * Débit des trois affectations en TOKEN, mêmes réglages que tokenIsFairerThanLocked (réflexion 0 à 2 ms,
+     * repas 5 à 10 ms, 3 s sans fin). Les résultats de plusieurs exécutions sont dans docs/results/partie-3-3.md.
+     */
+    @Test
+    void comparesThroughputOfNeighborRotatingAndLeastContended() throws InterruptedException {
+        Fairness.warmUp();
+        for (Assignment assignment : Assignment.values()) {
+            TokenTable table = new TokenTable(5, 0, FAST, new Range(5, 10), assignment);
+            Map<Integer, Integer> meals = Fairness.mealsDuring(table.loops, table.monitor, 3000);
+            table.network.stop();
+            // part des repas pris avec le voisin de droite F(i+1), la seule fourchette partagée avec un seul autre
+            List<PhilosopherEvent> eating = table.monitor.inArrivalOrder().stream()
+                    .filter(e -> e.type() == EventType.EATING).toList();
+            long withNeighbor = eating.stream().filter(e -> e.forks().get(1) == (e.philosopherId() + 1) % 5).count();
+            System.out.printf("[affectation] %-15s : %s, total %d, écart max - min = %.0f %%, voisin de droite %.0f %%%n",
+                    assignment, meals, Fairness.total(meals), Fairness.spreadPercent(meals),
+                    100.0 * withNeighbor / Math.max(1, eating.size()));
+            assertEquals(5, meals.size(), assignment + " : chacun a mangé");
+            assertEquals(0, table.monitor.violationsInLamportOrder(), assignment + " : aucune violation");
+        }
     }
 
     // ===================== N = 3, pas à pas =====================
@@ -130,29 +167,6 @@ class TokenProtocolTest {
 
     // ===================== équité : TOKEN comparé à LOCKED =====================
 
-    /** Repas par philosophe en 3 s de repas sans fin, pour une table TOKEN ou LOCKED. */
-    private static Map<Integer, Integer> mealsIn3Seconds(List<PhilosopherLoop> loops, RecordingMonitor monitor)
-            throws InterruptedException {
-        List<Thread> threads = new ArrayList<>();
-        for (PhilosopherLoop loop : loops) {
-            Thread t = new Thread(loop::run);
-            threads.add(t);
-            t.start();
-        }
-        Thread.sleep(3000);
-        threads.forEach(Thread::interrupt);
-        for (Thread t : threads) {
-            t.join(2000);
-        }
-        return monitor.mealsPerPhilosopher();
-    }
-
-    private static double spreadPercent(Map<Integer, Integer> meals) {
-        int min = meals.values().stream().mapToInt(Integer::intValue).min().orElse(0);
-        int max = meals.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        return 100.0 * (max - min) / Math.max(1, max);
-    }
-
     /**
      * Mêmes réglages que measuresResidualStarvationWithLocked (réflexion 0 à 2 ms, repas 5 à 10 ms),
      * pendant 3 s. Avec LOCKED, celui qui redemande au bon moment gagne ; avec TOKEN, la file
@@ -163,18 +177,18 @@ class TokenProtocolTest {
         Range eat = new Range(5, 10);
 
         TokenTable token = new TokenTable(5, 0, FAST, eat, Assignment.NEIGHBOR);
-        Map<Integer, Integer> tokenMeals = mealsIn3Seconds(token.loops, token.monitor);
+        Map<Integer, Integer> tokenMeals = Fairness.mealsDuring(token.loops, token.monitor, 3000);
         token.network.stop();
 
         Table locked = new Table(SupervisorProperties.Mode.LOCKED, 0, Mode.LOCKED, 5, 0, FAST, eat, 0);
-        Map<Integer, Integer> lockedMeals = mealsIn3Seconds(locked.loops, locked.monitor);
+        Map<Integer, Integer> lockedMeals = Fairness.mealsDuring(locked.loops, locked.monitor, 3000);
 
-        System.out.printf("[équité] TOKEN  : %s, écart max - min = %.0f %%%n", tokenMeals, spreadPercent(tokenMeals));
-        System.out.printf("[équité] LOCKED : %s, écart max - min = %.0f %%%n", lockedMeals, spreadPercent(lockedMeals));
+        System.out.printf("[équité] TOKEN  : %s, écart max - min = %.0f %%%n", tokenMeals, Fairness.spreadPercent(tokenMeals));
+        System.out.printf("[équité] LOCKED : %s, écart max - min = %.0f %%%n", lockedMeals, Fairness.spreadPercent(lockedMeals));
 
         assertEquals(5, tokenMeals.size(), "chacun a mangé");
         assertEquals(0, token.monitor.violationsInLamportOrder());
-        assertTrue(spreadPercent(tokenMeals) <= 5,
-                "TOKEN : écart de " + spreadPercent(tokenMeals) + " % entre philosophes");
+        assertTrue(Fairness.spreadPercent(tokenMeals) <= 5,
+                "TOKEN : écart de " + Fairness.spreadPercent(tokenMeals) + " % entre philosophes");
     }
 }

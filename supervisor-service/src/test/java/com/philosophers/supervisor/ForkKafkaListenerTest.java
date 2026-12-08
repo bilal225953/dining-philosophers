@@ -35,7 +35,7 @@ class ForkKafkaListenerTest {
     @BeforeEach
     void setUp() {
         kafka = mock(KafkaTemplate.class);
-        service = new ForkService(new SupervisorProperties(Mode.LOCKED, 5, 200), new LamportClock());
+        service = new ForkService(new SupervisorProperties(Mode.LOCKED, 5, 200, 3000), new LamportClock());
         listener = new ForkKafkaListener(service, kafka);
     }
 

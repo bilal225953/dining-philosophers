@@ -6,7 +6,11 @@
 #   naive            : partie 2, scénario d'interblocage (pause de 1,5 s entre les deux fourchettes)
 #   unsafe           : partie 3.1, take-pair sans verrou (200 ms entre vérifier et réserver)
 #   locked           : partie 3.2, take-pair avec verrou, aucune violation
+#   fair             : superviseur équitable (verrou équitable + file servie dans l'ordre d'arrivée)
 #   token            : partie 3.3, protocole à jetons entre philosophes, sans superviseur
+#                      (jetons sauvegardés dans data/philosopher-N, effacé à chaque lancement)
+#   chaos            : token + profil Spring "chaos" : routes /admin/latency et /admin/drop-rate
+#                      (démo : ./scripts/chaos-demo.sh dans un second terminal)
 # Transport (deuxième paramètre, défaut http) :
 #   http             appels REST entre les services
 #   kafka            événements, requêtes au superviseur et messages TOKEN passent par Kafka.
@@ -17,6 +21,8 @@
 #   ./scripts/run-local.sh naive --philosopher.naive-pause-ms=0    (naive sans la pause)
 #   ./scripts/run-local.sh locked --philosopher.meals=0             (sans fin, pour la démo de résilience)
 #   ./scripts/run-local.sh token --forks.assignment=ROTATING        (le voisin change à chaque repas)
+#   ./scripts/run-local.sh token --forks.assignment=LEAST_CONTENDED (seconde fourchette la moins demandée)
+#   ./scripts/run-local.sh token --philosopher.meals=0              (puis ./scripts/token-restart-demo.sh)
 # Ctrl+C arrête tous les services.
 
 set -euo pipefail
@@ -28,7 +34,7 @@ mkdir -p "$LOGS"
 
 MODE=spoiled
 case "${1:-}" in
-    spoiled|naive|unsafe|locked|token) MODE=$1; shift ;;
+    spoiled|naive|unsafe|locked|fair|token|chaos) MODE=$1; shift ;;
 esac
 
 TRANSPORT=http
@@ -53,10 +59,20 @@ case "$MODE" in
     locked)
         SUPERVISOR_OPTS=(--supervisor.mode=locked)
         PHILOSOPHER_OPTS=(--philosopher.mode=LOCKED) ;;
+    fair)
+        SUPERVISOR_OPTS=(--supervisor.mode=fair)
+        PHILOSOPHER_OPTS=(--philosopher.mode=FAIR) ;;
     token)
         # pas de superviseur : les philosophes s'échangent les jetons des fourchettes
         PHILOSOPHER_OPTS=(--philosopher.mode=TOKEN) ;;
+    chaos)
+        # token, plus les routes d'injection de pannes (pertes, latence) sur chaque philosophe
+        PHILOSOPHER_OPTS=(--philosopher.mode=TOKEN --spring.profiles.active=chaos) ;;
 esac
+
+# Mode TOKEN : chaque philosophe recharge ses jetons depuis data/philosopher-N au démarrage. Un nouveau
+# lancement repart de zéro pour tout le monde : on efface les bases du lancement précédent.
+rm -rf data
 
 if [ "$TRANSPORT" = kafka ]; then
     if ! nc -z localhost 9092 2>/dev/null; then
@@ -87,11 +103,12 @@ stop_all() {
     echo
     echo "Arrêt des services..."
     kill "${PIDS[@]}" 2>/dev/null || true
-    # superviseur relancé par scripts/resilience-demo.sh
-    if [ -f "$LOGS/supervisor.pid" ]; then
-        kill "$(cat "$LOGS/supervisor.pid")" 2>/dev/null || true
-        rm -f "$LOGS/supervisor.pid"
-    fi
+    # superviseur relancé par scripts/resilience-demo.sh, philosophe relancé par scripts/token-restart-demo.sh
+    for pidfile in "$LOGS"/*.pid; do
+        [ -f "$pidfile" ] || continue
+        kill "$(cat "$pidfile")" 2>/dev/null || true
+        rm -f "$pidfile"
+    done
     wait 2>/dev/null || true
 }
 trap stop_all EXIT INT TERM
@@ -123,7 +140,7 @@ wait_for "Eureka" http://localhost:8761/
 start monitor monitor-service/target/monitor-service-1.0.0-SNAPSHOT-exec.jar ${MONITOR_OPTS[@]+"${MONITOR_OPTS[@]}"}
 wait_for "Moniteur" http://localhost:8090/
 
-if [ "$MODE" != spoiled ] && [ "$MODE" != token ]; then
+if [ "$MODE" != spoiled ] && [ "$MODE" != token ] && [ "$MODE" != chaos ]; then
     start supervisor supervisor-service/target/supervisor-service-1.0.0-SNAPSHOT-exec.jar \
         --supervisor.count="$COUNT" "${SUPERVISOR_OPTS[@]}"
     wait_for "Superviseur ($MODE)" http://localhost:8080/forks
@@ -138,8 +155,11 @@ done
 echo
 echo "Dashboard : http://localhost:8090"
 echo "Eureka    : http://localhost:8761"
-if [ "$MODE" = token ]; then
+if [ "$MODE" = token ] || [ "$MODE" = chaos ]; then
     echo "État d'un philosophe : http://localhost:8100/protocol/state (jetons, demande, file)"
+    if [ "$MODE" = chaos ]; then
+        echo "Pannes    : ./scripts/chaos-demo.sh (ou curl -X POST 'localhost:8102/admin/drop-rate?p=0.3')"
+    fi
 elif [ "$MODE" != spoiled ]; then
     echo "Superviseur : http://localhost:8080/forks"
 fi

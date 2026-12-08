@@ -40,7 +40,7 @@ public class PhilosopherRunner implements ApplicationRunner {
         new Thread(() -> {
             try {
                 monitor.waitForMonitor(60);
-                if (props.mode() == Mode.NAIVE || props.mode() == Mode.UNSAFE || props.mode() == Mode.LOCKED) {
+                if (props.mode() != Mode.SPOILED && props.mode() != Mode.TOKEN) {
                     supervisor.waitForSupervisor(60);
                 }
                 if (props.mode() == Mode.TOKEN && !kafka) {

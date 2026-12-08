@@ -9,6 +9,7 @@ Tag : `v2-supervisor`. Mesures faites le 1er décembre 2026 (Java 21, macOS, 5 p
 | naive (partie 2) | une fourchette à la fois, Fi puis F(i+1) : `GET /forks/{id}` puis `POST /forks/{id}/take` | aucun contrôle : `take` donne la fourchette même si elle est prise, `release` accepte n'importe qui |
 | unsafe (3.1) | `POST /forks/take-pair`, réessaie si refusé | vérifie les deux puis réserve les deux, **sans verrou**, avec 200 ms entre les deux étapes |
 | locked (3.2) | même code que unsafe | `ReentrantLock` autour de "vérifier les deux puis réserver les deux", `release` vérifie le propriétaire |
+| fair (après le rendu) | même code que unsafe | comme locked, avec `ReentrantLock(true)` et une file servie dans l'ordre d'arrivée (voir plus bas) |
 
 Code : [ForkService.java](../../supervisor-service/src/main/java/com/philosophers/supervisor/ForkService.java) (superviseur),
 [NaiveForkStrategy.java](../../philosopher-service/src/main/java/com/philosophers/philosopher/NaiveForkStrategy.java) et
@@ -59,7 +60,53 @@ Chaque test a un `@Timeout(30)` et chaque attente un délai maximum : un interbl
 | 4 | 121, 130, 119, 116, 133 | 17 (13 %) |
 | 5 | 133, 124, 133, 125, 129 | 9 (7 %) |
 
-- **Lecture** : personne n'est bloqué pour toujours (chacun mange plus d'une centaine de fois), mais les repas ne sont pas équitables : un écart de 7 à 15 % apparaît. Le verrou garantit la **sûreté** (jamais deux voisins avec la même fourchette) et l'absence d'interblocage, pas l'**équité**. Rien n'empêche deux voisins de se relayer et de laisser passer le philosophe du milieu à chaque fois, car le superviseur ne garde pas de file d'attente : celui qui redemande au bon moment gagne. Le mode TOKEN (partie 3.3) traitera ce point avec une file triée par (ts, philosopherId).
+- **Lecture** : personne n'est bloqué pour toujours (chacun mange plus d'une centaine de fois), mais les repas ne sont pas équitables : un écart de 7 à 15 % apparaît. Le verrou garantit la **sûreté** (jamais deux voisins avec la même fourchette) et l'absence d'interblocage, pas l'**équité**. Rien n'empêche deux voisins de se relayer et de laisser passer le philosophe du milieu à chaque fois, car le superviseur ne garde pas de file d'attente : celui qui redemande au bon moment gagne. Le mode TOKEN (partie 3.3) traitera ce point avec une file triée par (ts, philosopherId), et le mode fair, ajouté après le rendu, avec une file d'attente dans le superviseur (voir plus bas).
+
+## Après le rendu : le superviseur équitable (mode fair)
+
+Branche `ameliorations`, mesures du 8 décembre 2026 (même Mac, Java 21). `supervisor.mode=fair` et `philosopher.mode=FAIR` (le code du philosophe est celui de LOCKED : `take-pair`, puis nouvel essai toutes les `philosopher.poll-ms`).
+
+- **Verrou équitable** : `new ReentrantLock(true)`. Les threads qui attendent le verrou passent dans l'ordre d'arrivée. Seul, il ne suffit pas : le verrou n'est tenu que quelques microsecondes, et un philosophe refusé le rend aussitôt. L'injustice de LOCKED ne vient pas de l'accès au verrou, mais de qui trouve ses fourchettes libres au moment où il redemande.
+- **File d'attente servie dans l'ordre d'arrivée** : à son premier `take-pair` refusé, le philosophe prend place en fin de file (une `LinkedHashMap`, sous le verrou). Il garde sa place quand il redemande. Il est servi si ses deux fourchettes sont libres **et** qu'aucun philosophe arrivé avant lui n'attend l'une d'elles. Deux philosophes sans fourchette commune restent servis en parallèle (P3 n'attend pas derrière P0).
+- **Philosophe silencieux** : chaque nouvel essai met à jour son heure de passage. Un philosophe qui n'a pas redemandé depuis `supervisor.fair-timeout-ms` (3 s par défaut ; un philosophe vivant redemande toutes les 100 ms) est retiré de la file, avec le log `P0 silencieux depuis 3012 ms : retiré de la file d'attente`. Sans cela, un philosophe arrêté en tête de file bloquerait ses voisins pour toujours.
+- `release` vérifie le propriétaire, comme en locked. Le dashboard affiche la file (`GET /forks` renvoie maintenant `waiting`).
+
+Code : [ForkService.java](../../supervisor-service/src/main/java/com/philosophers/supervisor/ForkService.java), méthodes `takePairInArrivalOrder` et `removeSilent`.
+
+### Tests
+
+| Test ([ForkServiceTest](../../supervisor-service/src/test/java/com/philosophers/supervisor/ForkServiceTest.java)) | Scénario | Résultat |
+|---|---|---|
+| `lockedLetsAGreedyNeighborOvertake` | P1 tient F1, F2 ; P0 attend F1 ; P1 rend puis redemande aussitôt | locked : P1 repasse devant P0 |
+| `fairServesTheWaitingPhilosopherFirst` | même scénario | fair : P1 est refusé, P0 est servi au tour suivant |
+| `fairServesInArrivalOrderButKeepsDisjointPhilosophersParallel` | P0, P2, P4 en file ; P3 sans fourchette commune avec P0 | P3 servi tout de suite ; à la libération, P0 (premier arrivé) passe avant P2 et P4 |
+| `fairRemovesASilentPhilosopherFromTheQueue` | P0 en file puis muet, délai de 100 ms | P4 refusé tant que P0 est en file, servi après 150 ms |
+| `fairRefusesReleaseByNonOwnerLikeLocked` | P1 rend des fourchettes qu'il ne tient pas | refusé |
+
+### Équité comparée : LOCKED, FAIR, TOKEN
+
+Test [FairnessComparisonTest](../../philosopher-service/src/test/java/com/philosophers/philosopher/FairnessComparisonTest.java) : 5 philosophes, réflexion 0 à 2 ms, repas 5 à 10 ms, 3 s sans fin pour chaque mode, après 3 s de chauffe de la JVM (sans chauffe, le premier mode mesuré sert jusqu'à deux fois moins de repas). Cinq exécutions, 0 violation dans toutes :
+
+| Exécution | LOCKED : repas P0 à P4 | Total | Écart | FAIR : repas P0 à P4 | Total | Écart | TOKEN : repas P0 à P4 | Total | Écart |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 119, 113, 121, 114, 119 | 586 | 7 % | 57, 57, 57, 58, 58 | 287 | 2 % | 106, 106, 107, 107, 106 | 532 | 1 % |
+| 2 | 120, 124, 110, 113, 116 | 583 | 11 % | 111, 111, 111, 112, 111 | 556 | 1 % | 103, 104, 104, 104, 103 | 518 | 1 % |
+| 3 | 127, 128, 125, 132, 123 | 635 | 7 % | 60, 60, 60, 60, 59 | 299 | 2 % | 112, 111, 112, 112, 111 | 558 | 1 % |
+| 4 | 135, 134, 129, 133, 120 | 651 | 11 % | 65, 65, 65, 65, 65 | 325 | 0 % | 58, 59, 59, 59, 58 | 293 | 2 % |
+| 5 | 119, 135, 120, 134, 127 | 635 | 12 % | 117, 117, 117, 117, 118 | 586 | 1 % | 119, 120, 119, 119, 120 | 597 | 1 % |
+
+| | LOCKED | FAIR | TOKEN |
+|---|---|---|---|
+| Écart entre philosophes | 7 à 12 % | **0 à 2 %** | 1 à 2 % |
+| Repas en 3 s (total) | 583 à 651 | 287 à 325 **ou** 556 à 586 | 293 **ou** 518 à 597 |
+| Point central | oui | oui | non |
+| Messages par repas | `take-pair` (et ses nouveaux essais) + `release-pair` | idem | 10 pour N = 5 |
+
+**Lecture.**
+
+- FAIR supprime la famine résiduelle de LOCKED : l'écart tombe de 7 à 12 % à 0 à 2 % (un repas d'écart au plus), le même niveau que TOKEN. L'équité ne demande donc pas de supprimer le superviseur : il suffit qu'il garde une file.
+- Le débit de FAIR est **bimodal** : soit presque celui de LOCKED (556 à 586, 5 % de moins), soit la moitié (287 à 325). C'est l'effet de convoi déjà vu en TOKEN. Si l'ordre d'arrivée forme une chaîne de voisins (P0, puis P1, puis P2...), P1 attend F1 que tient P0, P2 attend derrière P1 parce que P1, arrivé avant, veut F2, et ainsi de suite : un seul philosophe mange à la fois, alors que deux pourraient. Si l'ordre alterne (P0, P2, P4...), deux mangent en même temps. La table reste dans le régime où elle est tombée au départ, d'où deux groupes de valeurs. TOKEN montre le même phénomène (exécution 4).
+- LOCKED garde le meilleur débit parce qu'il sert n'importe qui dont les deux fourchettes sont libres, au prix de l'équité.
 
 ## Horloges de Lamport causales
 
@@ -113,6 +160,7 @@ Ce qu'on observe :
 - **Pourquoi unsafe ne suffit pas ?** Demander les deux fourchettes d'un coup supprime l'attente en tenant une ressource, donc l'interblocage. Mais sans verrou, deux requêtes simultanées peuvent encore toutes deux "vérifier" avant que l'une "réserve" : la course existe toujours, côté serveur cette fois.
 - **Ce que fait le verrou** : un seul thread à la fois exécute "vérifier les deux, réserver les deux". L'opération devient **atomique**, la course disparaît. En plus, `release` vérifie le propriétaire.
 - **Ce que le verrou ne fait pas** : il ne rend pas les choses **équitables**. Un philosophe peut manger moins souvent que les autres (écart mesuré de 7 à 15 %). C'est la **famine**, à ne pas confondre avec l'interblocage : dans l'interblocage personne n'avance, dans la famine certains avancent moins.
+- **Le mode fair (après le rendu)** : un verrou équitable ne suffit pas, parce que l'injustice vient de qui trouve ses fourchettes libres, pas de l'accès au verrou. Il faut une file : on ne passe pas devant un philosophe arrivé avant soi qui attend une de nos fourchettes. Écart de 0 à 2 %, comme TOKEN, mais avec un point central. Le prix : un débit qui peut tomber de moitié si la file forme une chaîne de voisins (effet de convoi). Un philosophe muet depuis 3 s sort de la file.
 - **Lamport** : l'horloge ne mesure pas le temps réel, elle respecte la **causalité**. Comme le superviseur et le philosophe échangent leurs horloges (max + 1 à chaque réception), "A rend la fourchette" a toujours un numéro plus petit que "B prend la fourchette". Le moniteur peut donc trier par (lamport, philosopherId) sans inventer de faux chevauchements. Sans cet échange, on en compte une cinquantaine sur 200 repas.
 - **Resilience4j** : **Retry** réessaie un appel raté (avec des attentes qui doublent). **Circuit breaker** arrête d'appeler un service qui ne répond plus, puis reteste de temps en temps. **Fallback** est le plan B quand tout a échoué : ici, patienter puis réessayer.
 - **SPOILED et violations** : en SPOILED, aucune fourchette n'est partagée. Le dashboard affiche donc les chevauchements en gris comme "attendus". Dans les autres modes, un chevauchement est une vraie erreur et il est affiché en rouge.

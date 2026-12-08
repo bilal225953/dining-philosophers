@@ -11,8 +11,9 @@ import org.springframework.stereotype.Component;
  *
  * Le groupe de consommateurs est philosopher-{id} : Kafka retient jusqu'où ce philosophe a lu.
  * S'il s'arrête puis revient, il reprend à l'offset suivant et lit les messages envoyés pendant
- * son absence, dans l'ordre. Le message est ajouté à la file en mémoire avant que l'offset soit
- * validé : un crash entre les deux perdrait ce message (comme l'état du TokenNode, qui est en mémoire).
+ * son absence, dans l'ordre. Le listener attend que le message soit traité et l'état sauvegardé
+ * avant de rendre la main : l'offset n'est validé qu'après. Un arrêt brutal entre les deux fait
+ * relire le message, et le doublon est ignoré grâce à requestId et seq.
  */
 @Component
 @ConditionalOnExpression("'${philosopher.mode:SPOILED}'.toUpperCase() == 'TOKEN' and '${philosopher.transport:HTTP}'.toUpperCase() == 'KAFKA'")
@@ -26,7 +27,10 @@ public class TokenInboxListener {
 
     // le nom du topic est Topics.inbox(id) : "philosopher-{id}-inbox"
     @KafkaListener(topics = "philosopher-${philosopher.id}-inbox", groupId = "philosopher-${philosopher.id}")
-    public void onMessage(ProtocolMessage message) {
-        node.deliver(message);
+    public void onMessage(ProtocolMessage message) throws InterruptedException {
+        if (!node.receive(message)) {
+            // exception : Kafka relira le message (offset non validé)
+            throw new IllegalStateException(message + " non traité à temps");
+        }
     }
 }

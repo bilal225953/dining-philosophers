@@ -29,7 +29,7 @@ class LamportCausalityTest {
     private void checkDoneOfABeforeEatingOfB(SupervisorProperties.Mode supervisorMode, Mode mode)
             throws InterruptedException {
         InProcessSupervisor supervisor = new InProcessSupervisor(
-                new ForkService(new SupervisorProperties(supervisorMode, 5, 0), new LamportClock()));
+                new ForkService(new SupervisorProperties(supervisorMode, 5, 0, 3000), new LamportClock()));
         LamportClock clockA = new LamportClock(100);
         LamportClock clockB = new LamportClock(0);
         ForkStrategy a = strategy(mode, Table.props(0, 5, 1, mode, FAST, FAST, 0), supervisor, clockA);

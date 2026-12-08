@@ -19,6 +19,9 @@ buildNumber.properties
 # Logs du lancement local
 logs/
 
+# Bases H2 des philosophes en mode TOKEN (run-local.sh les efface à chaque lancement)
+data/
+
 # IDE
 .idea/
 *.iml

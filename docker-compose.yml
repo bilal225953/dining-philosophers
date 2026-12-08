@@ -3,16 +3,23 @@
 #   docker compose up --build                          # défaut : MODE=locked, TRANSPORT=http
 #   MODE=token TRANSPORT=kafka docker compose up --build
 #
-#   MODE      spoiled | naive | unsafe | locked | token     (défaut locked)
-#   TRANSPORT http | kafka                                  (défaut http)
-#   MEALS     repas par philosophe, 0 = infini              (défaut 10)
+#   MODE       spoiled | naive | unsafe | locked | fair | token   (défaut locked)
+#   TRANSPORT  http | kafka                                         (défaut http)
+#   MEALS      repas par philosophe, 0 = infini                     (défaut 10)
+#   ASSIGNMENT NEIGHBOR | ROTATING | LEAST_CONTENDED (TOKEN)        (défaut NEIGHBOR)
+#   PROFILES   profils Spring des philosophes, par exemple chaos    (défaut aucun)
+#
+# Mode TOKEN : chaque philosophe sauvegarde ses jetons dans H2, sur le volume philosopher-N-data.
+# docker compose stop/start philosopher-2 garde ce volume (état rechargé) ; down -v l'efface.
 #
 # Dashboard : http://localhost:8090      Eureka : http://localhost:8761
 #
 # Mémoire : tout doit tenir dans 3,5 Go (Docker Desktop est limité à 4 Go). Chaque conteneur a un
 # mem_limit et chaque JVM un -Xmx (160 Mo de heap ; le reste du conteneur sert au metaspace, aux
-# threads et aux tampons). Somme des limites : kafka 640 + eureka 360 + monitor 400 + supervisor 320
-# + 5 philosophes x 320 = 3320 Mo. Consommation réelle : voir README (docker stats).
+# threads et aux tampons). Somme des limites : kafka 576 + eureka 360 + monitor 400 + supervisor 320
+# + 5 philosophes x 384 = 3576 Mo. Les philosophes sont passés de 320 à 384 Mo après le rendu
+# (JPA et H2 pour la persistance des jetons : 250 à 300 Mo mesurés, trop près de 320).
+# Consommation réelle : voir README (docker stats).
 
 x-java: &java
   JAVA_OPTS: -Xmx${HEAP:-160m} -Xss512k -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=40m -XX:+UseSerialGC -XX:TieredStopAtLevel=1
@@ -27,7 +34,7 @@ x-philosopher: &philosopher
     context: .
     dockerfile: philosopher-service/Dockerfile
   image: dining-philosophers/philosopher-service
-  mem_limit: 320m
+  mem_limit: 384m
   depends_on:
     eureka:
       condition: service_healthy
@@ -42,6 +49,9 @@ x-philosopher: &philosopher
     PHILOSOPHER_TRANSPORT: ${TRANSPORT:-http}
     PHILOSOPHER_MEALS: ${MEALS:-10}
     PHILOSOPHER_NAIVE_PAUSE_MS: ${NAIVE_PAUSE_MS:-0}
+    PHILOSOPHER_DATA_DIR: /data
+    FORKS_ASSIGNMENT: ${ASSIGNMENT:-NEIGHBOR}
+    SPRING_PROFILES_ACTIVE: ${PROFILES:-}
 
 services:
   kafka:
@@ -49,7 +59,7 @@ services:
     container_name: kafka
     ports:
       - "9092:9092"                      # pour les outils kafka-* lancés depuis le Mac
-    mem_limit: 640m
+    mem_limit: 576m                      # 517 Mo au plus mesurés (LOCKED avec Kafka)
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -125,12 +135,12 @@ services:
       SUPERVISOR_TRANSPORT: ${TRANSPORT:-http}
       SUPERVISOR_COUNT: 5
       MODE: ${MODE:-locked}
-    # le superviseur ne connaît que naive, unsafe et locked : pour spoiled et token il reste inactif en locked
+    # le superviseur ne connaît que naive, unsafe, locked et fair : pour spoiled et token il reste inactif en locked
     entrypoint:
       - sh
       - -c
       - |
-        case "$$MODE" in naive|unsafe|locked) export SUPERVISOR_MODE=$$MODE ;; *) export SUPERVISOR_MODE=locked ;; esac
+        case "$$MODE" in naive|unsafe|locked|fair) export SUPERVISOR_MODE=$$MODE ;; *) export SUPERVISOR_MODE=locked ;; esac
         exec java $$JAVA_OPTS -jar /app/app.jar
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/forks > /dev/null"]
@@ -143,23 +153,41 @@ services:
     environment:
       <<: *philosopher-env
       PHILOSOPHER_ID: 0
+    volumes:
+      - philosopher-0-data:/data
   philosopher-1:
     <<: *philosopher
     environment:
       <<: *philosopher-env
       PHILOSOPHER_ID: 1
+    volumes:
+      - philosopher-1-data:/data
   philosopher-2:
     <<: *philosopher
     environment:
       <<: *philosopher-env
       PHILOSOPHER_ID: 2
+    volumes:
+      - philosopher-2-data:/data
   philosopher-3:
     <<: *philosopher
     environment:
       <<: *philosopher-env
       PHILOSOPHER_ID: 3
+    volumes:
+      - philosopher-3-data:/data
   philosopher-4:
     <<: *philosopher
     environment:
       <<: *philosopher-env
       PHILOSOPHER_ID: 4
+    volumes:
+      - philosopher-4-data:/data
+
+# mode TOKEN : une base H2 par philosophe (jetons, seq, demandes), qui survit à l'arrêt du conteneur
+volumes:
+  philosopher-0-data:
+  philosopher-1-data:
+  philosopher-2-data:
+  philosopher-3-data:
+  philosopher-4-data:

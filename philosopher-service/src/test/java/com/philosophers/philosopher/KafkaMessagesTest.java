@@ -72,7 +72,7 @@ class KafkaMessagesTest {
     void protocolMessagesComeBackWithTheirOwnType() {
         RequestMessage request = new RequestMessage("r1", 1, 30, List.of(1, 2));
         TokenMessage token = new TokenMessage(2, 5, 1, 2, 31);
-        ReleaseMessage release = new ReleaseMessage("r1", 1, 32);
+        ReleaseMessage release = new ReleaseMessage("r1", 1, 30, 32);
 
         assertEquals(request, assertInstanceOf(RequestMessage.class, roundTrip(request)));
         assertEquals(token, assertInstanceOf(TokenMessage.class, roundTrip(token)));

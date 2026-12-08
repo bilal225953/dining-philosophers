@@ -1,0 +1,19 @@
+# Profil "chaos" (--spring.profiles.active=chaos) : routes POST /admin/latency et /admin/drop-rate
+# (ChaosController), pertes et latence injectées sur les messages TOKEN reçus (Chaos).
+#
+# Un réseau qui perd 30 % des messages n'est pas un voisin en panne. Avec les réglages normaux
+# (circuit ouvert à 50 % d'échecs sur 6 appels), le circuit de chaque voisin serait ouvert presque
+# en permanence (environ une fenêtre sur quatre dépasse 50 % d'échecs). On le rend plus tolérant et
+# on réessaie un peu plus, pour mesurer le protocole face aux pertes, pas le circuit breaker.
+resilience4j:
+  retry:
+    instances:
+      peer:
+        max-attempts: 4          # 1 appel + 3 nouveaux essais : 0,3^4 = 0,8 % des messages vont au fallback
+        wait-duration: 100ms     # puis 200 ms, 400 ms
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 80

@@ -6,9 +6,10 @@ spring:
     name: supervisor-service
 
 supervisor:
-  mode: locked            # naive | unsafe | locked
+  mode: locked            # naive | unsafe | locked | fair
   count: 5                # nombre de philosophes (et de fourchettes)
   unsafe-delay-ms: 200    # mode unsafe : pause entre "vérifier" et "réserver"
+  fair-timeout-ms: 3000   # mode fair : un philosophe qui ne redemande plus depuis ce délai sort de la file
   transport: HTTP         # HTTP : API REST seule ; KAFKA : lit aussi le topic fork-requests
   kafka-concurrency: 5    # KAFKA : threads qui consomment fork-requests en parallèle
 

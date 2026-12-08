@@ -15,8 +15,8 @@ public class ForkStrategyConfig {
         return switch (props.mode()) {
             case SPOILED -> new SpoiledForkStrategy();
             case NAIVE -> new NaiveForkStrategy(props, supervisor, clock);
-            // UNSAFE et LOCKED : même code côté philosophe (take-pair), la différence est dans le superviseur
-            case UNSAFE, LOCKED -> new PairForkStrategy(props, supervisor, clock);
+            // UNSAFE, LOCKED et FAIR : même code côté philosophe (take-pair), la différence est dans le superviseur
+            case UNSAFE, LOCKED, FAIR -> new PairForkStrategy(props, supervisor, clock);
             // TOKEN : pas de superviseur, le TokenNode n'existe que dans ce mode (TokenConfig)
             case TOKEN -> new TokenForkStrategy(tokenNode.getObject());
         };

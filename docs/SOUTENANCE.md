@@ -26,8 +26,15 @@ Document personnel d'entraînement. Rapport complet : [rapport.md](rapport.md) (
 | HTTP contre Kafka | 200 repas TOKEN : 2,8 s en HTTP, 6,6 s en Kafka (2 à 3 fois plus lent) |
 | Mémoire Docker | limites cumulées 3 320 Mo, consommation réelle 2,3 à 2,5 Go, JVM `-Xmx160m`, Kafka `-Xmx384m` |
 | Premier build Docker | 2 min 38 s (4 images) |
+| **Après le rendu** (branche `ameliorations`) | |
+| Persistance : test aléatoire | 300 exécutions x 400 étapes avec arrêts brutaux : 0 jeton dupliqué, 0 violation, 0 jeton perdu ; sans la base : 297/300 dupliquent, 599 violations |
+| H2 sans `WRITE_DELAY=0` | après `kill -9`, base rouverte **vide** ; avec : les 50 lignes |
+| Chaos 30 % (test) | environ 2 250 messages, 30 % perdus (moitié message, moitié réponse), 200 repas, 0 violation, environ 23 s au lieu de 2,6 s |
+| Retry caché d'HttpClient 5 | chaque 503 coûtait 1 s de plus avant `disableAutomaticRetries` |
+| Équité LOCKED / FAIR / TOKEN | écart 7 à 12 % / 0 à 2 % / 1 à 2 % ; débit FAIR bimodal 287 à 325 ou 556 à 586 repas en 3 s |
+| LEAST_CONTENDED | 297 à 461 repas en 3 s, contre 530 à 611 (NEIGHBOR) et 401 à 462 (ROTATING) |
 
-## 2. Les 25 questions les plus probables
+## 2. Les questions les plus probables (25 sur la version rendue, 11 sur les améliorations)
 
 **1. Pourquoi les philosophes gâtés mangent-ils tous en même temps, et pourquoi le moniteur affiche du gris ?**
 Aucune fourchette n'est partagée, donc rien ne les empêche. Le chevauchement détecté est attendu : c'est le problème à résoudre, pas une erreur. Dès que le mode n'est plus SPOILED, il s'affiche en rouge.
@@ -104,6 +111,41 @@ La clé décide de la partition (même clé, même partition, ordre conservé). 
 **25. Quelles sont les limites du projet ?**
 Jeton perdu si son détenteur meurt pour de bon ; jeton dupliqué si un philosophe redémarre avec un état neuf ; superviseur et moniteur en mémoire ; diffusion en N². Pistes : persistance JPA, échange au démarrage avec les pairs, détection de panne et régénération, ou ZooKeeper (partie 3.4, hors périmètre). Les tests ne remplacent pas une vérification formelle.
 
+### Questions sur les améliorations après le rendu (branche `ameliorations`)
+
+**26. Comment avez-vous corrigé le jeton dupliqué au redémarrage ?**
+Chaque philosophe TOKEN sauvegarde dans H2 sur fichier (Spring Data JPA) ses jetons, leur `seq`, l'état `IN_TRANSIT` (jeton donné, avec le destinataire) et les demandes en attente. Règle : on écrit **avant** d'agir. Un jeton passe `IN_TRANSIT` dans la base avant de partir ; un message reçu n'est confirmé (réponse HTTP, offset Kafka) qu'une fois écrit. Au démarrage, le philosophe recharge cet état au lieu de recréer Fi.
+
+**27. Que fait un philosophe qui redémarre, exactement ?**
+Trois choses. Il remet son horloge au-dessus des tickets qu'il connaît. Il renvoie les jetons `IN_TRANSIT`, qui étaient peut-être encore dans sa file d'envoi (perdue avec le processus) : si le destinataire les avait déjà reçus, `seq` les fait ignorer. Il rediffuse le `release` de sa dernière demande, pour qu'aucune demande fantôme ne reste chez les autres.
+
+**28. Pourquoi `WRITE_DELAY=0` dans l'URL H2 ?**
+Par défaut, H2 attend jusqu'à 500 ms avant d'écrire une transaction validée dans le fichier. J'ai mesuré : après un `kill -9` juste après 50 insertions, la base rouverte était vide, même la table avait disparu. Avec `WRITE_DELAY=0`, les 50 lignes sont là. Cela protège d'un arrêt brutal du processus, pas d'une coupure de courant (pas de `fsync` à chaque écriture).
+
+**29. Comment savez-vous qu'il n'y a jamais deux jetons ?**
+`TokenPersistenceTest` : 300 exécutions de 400 étapes, avec des arrêts brutaux et redémarrages de n'importe quel philosophe à n'importe quel moment. Après chaque étape, on compte les détenteurs de chaque fourchette (la base pour un philosophe arrêté). Avec la persistance : jamais deux, aucune violation, et à la fin chaque fourchette a exactement un jeton. Contre-épreuve sans la base : 297 exécutions sur 300 dupliquent un jeton, 599 violations.
+
+**30. Le test aléatoire a-t-il trouvé des erreurs ?**
+Oui, deux, et c'est pour cela qu'il existe. Une demande fantôme : si un philosophe tombe juste après un repas, le `release` peut être perdu avec sa file d'envoi ; d'où le `release` rediffusé au redémarrage, qui porte maintenant le ticket `ts` et clôt toutes les demandes plus anciennes du même philosophe. Et une règle fausse que j'avais d'abord écrite avec l'horloge du `release` : le ticket d'une nouvelle demande est pris dans le thread du philosophe, parfois avant que le `Done` précédent soit traité, donc l'horloge du `release` pouvait dépasser la demande suivante et la supprimer (interblocage). Avec le ticket, c'est sûr : les tickets d'un même philosophe sont croissants.
+
+**31. Que fait l'injection de pannes, et pourquoi seulement sur les messages TOKEN ?**
+Profil Spring `chaos` : `POST /admin/latency?ms=…` et `POST /admin/drop-rate?p=…` sur chaque philosophe. Une perte supprime soit le message (jamais traité), soit la réponse (message traité, l'expéditeur le renvoie : doublon). Le moniteur est exclu (un événement perdu fausserait le vérificateur) et le superviseur aussi (`take-pair` n'est pas idempotent : un doublon serait refusé pour toujours).
+
+**32. Qu'avez-vous appris en injectant 30 % de pertes ?**
+Que le client HTTP du `RestTemplate` (Apache HttpClient 5) réessayait de lui-même une réponse 503 au bout d'1 s, en dessous de Resilience4j : chaque perte coûtait 1 s, et des doublons partaient sans qu'on le voie. Je l'ai désactivé (`disableAutomaticRetries`), seul `@Retry` réessaie. Et qu'avec les réglages normaux, 30 % de pertes ouvrent le circuit de chaque voisin presque en permanence : le profil chaos rend le circuit plus tolérant (80 % sur 20 appels). Résultat : 200 repas, 0 violation, environ 30 % des messages perdus.
+
+**33. Le mode fair : pourquoi un `ReentrantLock(true)` ne suffit pas ?**
+Le verrou n'est tenu que quelques microsecondes et un philosophe refusé le rend aussitôt. L'injustice de LOCKED vient de qui trouve ses fourchettes libres au bon moment. Il faut une file : on ne passe pas devant un philosophe arrivé avant soi qui attend une de nos fourchettes. Écart de 0 à 2 % au lieu de 7 à 12 %.
+
+**34. Pourquoi le débit de FAIR est-il tantôt 290, tantôt 570 repas ?**
+Effet de convoi. Si l'ordre d'arrivée forme une chaîne de voisins (P0, P1, P2...), chacun attend le précédent et un seul mange à la fois ; s'il alterne (P0, P2, P4...), deux mangent ensemble. La table reste dans le régime de départ. TOKEN a le même comportement.
+
+**35. LEAST_CONTENDED améliore-t-il le débit ?**
+Non : 297 à 461 repas en 3 s contre 530 à 611 pour NEIGHBOR. Explication : la file ne dit que qui demande maintenant, pas qui demandera ; à égalité tout le monde choisit le plus petit numéro ; et une paire non voisine partage ses fourchettes avec plus de philosophes, donc moins de repas en parallèle (ROTATING perd aussi 25 %).
+
+**36. Que vérifie la CI ?**
+`.github/workflows/ci.yml` lance `./mvnw verify` sur Java 21 (Temurin) à chaque push, sur toutes les branches. Pas de Docker : les tests Kafka utilisent un broker embarqué. Le badge du README montre l'état de la branche `ameliorations`.
+
 ### Questions bonus (si le temps le permet)
 
 - *Pourquoi `DONE` avant `release` ?* Sinon un voisin pourrait manger avant que le moniteur sache que j'ai fini : fausse violation.
@@ -129,7 +171,7 @@ Fichier : `common/src/main/java/com/philosophers/common/LamportClock.java` (41 l
 Dire : « Deux méthodes : `tick` fait +1, `receive` fait `max + 1`. `synchronized` car la boucle et les contrôleurs partagent l'horloge. Le reste du projet n'ajoute que des endroits où on appelle `receive` : réponse du moniteur, réponse du superviseur, chaque message du protocole à jetons. »
 
 ### 3.4 `TokenNode.applyRule` : le cœur du protocole
-Fichier : `philosopher-service/src/main/java/com/philosophers/philosopher/TokenNode.java`, `applyRule` (ligne 238), puis `onRequest` (200), `onToken` (211), `giveToken` (267).
+Fichier : `philosopher-service/src/main/java/com/philosophers/philosopher/TokenNode.java`, `applyRule` (ligne 344 sur la branche `ameliorations`, 238 sur `main`), puis `onRequest` (294), `onToken` (306), `giveToken` (373).
 Dire : « Un seul thread vide la `BlockingQueue` `inbox`, donc pas de verrou. Après chaque message, `applyRule` : pour chaque jeton que je tiens, si je mange avec, je ne le cède jamais ; sinon je cherche la demande la plus prioritaire qui le veut dans la file triée par `(ts, id)` ; si c'est une autre que moi, je lui donne. Puis si j'ai tous mes jetons, je passe EATING et j'ouvre le loquet qui réveille le philosophe. » Montrer `giveToken` : `seq + 1` à chaque transfert, et le log « cède le jeton ».
 
 ### 3.5 `PeerClient` : la résilience entre philosophes
@@ -143,6 +185,10 @@ Dire : « Trois lignes qui comptent dans le YAML : `auto-offset-reset: earliest`
 ### 3.7 `docker-compose.yml`
 Fichier : `docker-compose.yml`.
 Dire : « Kafka en KRaft avec deux listeners annoncés : `INTERNAL://kafka:19092` pour les conteneurs, `EXTERNAL://localhost:9092` pour le Mac. Les services se parlent par nom de service sur le réseau Compose ; `ports` ne sert qu'au Mac. `depends_on` avec `service_healthy`. Le mode et le transport viennent de `MODE` et `TRANSPORT`. Chaque conteneur a un `mem_limit` et chaque JVM un `-Xmx160m` : 3 320 Mo au total pour un Docker Desktop limité à 3,8 Go. » Montrer les ancres YAML `x-java` et `x-philosopher`.
+
+### 3.8 Après le rendu : `TokenNode` (persistance) et `Chaos`
+Fichiers : `TokenNode.java` (constructeur et `restore`, `giveToken`, `receive`), `JpaTokenStore.java`, `Chaos.java`.
+Dire : « Une règle : écrire avant d'agir. Dans `giveToken`, `store.saveToken(... IN_TRANSIT ...)` vient avant `outbox.send`. `receive` dépose le message et attend que le thread du protocole l'ait traité : le contrôleur ne répond qu'après l'écriture. Au redémarrage, `restore` recharge, renvoie les jetons en transit et rediffuse le release de ma dernière demande. `Chaos` est un filtre de servlet actif seulement avec le profil chaos : il perd le message ou la réponse. »
 
 ## 4. Script de démo (5 minutes)
 
@@ -158,6 +204,14 @@ Toutes les commandes se lancent depuis la racine du dépôt. Dashboard : http://
 | 4 | 60 s | `./scripts/run-local.sh token --philosopher.meals=0` puis `curl -s localhost:8100/protocol/state` | dashboard : jetons et seq par fourchette, demandes avec tickets ; le log `tail -f logs/philosopher-1.log` montre « donne le jeton » et « détient les jetons : il mange » | « Plus de superviseur. Un jeton par fourchette, demande diffusée avec un ticket de Lamport, le jeton va au plus petit ticket. Une cession (un affamé rend son jeton à une demande plus ancienne) est rare en régime normal : 2 sur 1 509 repas en stress, mais c'est elle qui évite l'interblocage. Aucune violation, écart entre philosophes de 0 à 2 %. » |
 | 5 | 90 s | `MODE=token TRANSPORT=kafka docker compose up -d` puis `docker compose ps` | conteneurs `healthy`, dashboard, puis `docker stats --no-stream` | « Les mêmes philosophes, dans Docker, avec Kafka comme transport. Les services se parlent par nom de service, Kafka annonce deux adresses. Mémoire : environ 2,3 Go pour 8 JVM et Kafka. » |
 | 6 | 30 s (optionnel) | `docker stop dining-philosophers-monitor-1`, attendre 30 s, `docker start dining-philosophers-monitor-1` | le moniteur rattrape le retard | « Kafka garde les événements : le lag monte pendant l'arrêt et revient à 0 au redémarrage. En HTTP, ils auraient été perdus. » |
+
+**Démos des améliorations (branche `ameliorations`, si on me pose la question des limites)** :
+
+| # | Durée | Commande | À l'écran | À dire |
+|---|---|---|---|---|
+| 7 | 60 s | `./scripts/run-local.sh chaos --philosopher.meals=0`, puis dans un second terminal `./scripts/chaos-demo.sh 0.3 0 30` | toutes les 5 s : repas pendant le chaos et « 0 violation » ; à la fin, par philosophe : messages reçus, perdus, réponses perdues ; nouveaux essais ; jetons en double ignorés | « Je perds 30 % des messages entre philosophes : la moitié avant traitement, la moitié après, donc des doublons. Retry et remise en file rattrapent les pertes, `seq` et `requestId` ignorent les doublons. La table mange toujours, aucune violation. » |
+| 8 | 60 s | `./scripts/run-local.sh token --philosopher.meals=0`, puis `./scripts/token-restart-demo.sh 10` | P2 tué par `kill -9` juste après avoir donné F2 ; le contenu de sa base H2 (`F2 IN_TRANSIT`) ; P2 relancé ne détient pas F2 ; un jeton par fourchette ; « 0 violation » | « Avant, P2 relancé recréait F2 : deux jetons. Maintenant il écrit avant d'agir, et au redémarrage il recharge son état. `WRITE_DELAY=0` : sans lui, H2 perdait tout au `kill -9`. » |
+| 9 | 30 s | `./scripts/run-local.sh fair --philosopher.meals=0` | dashboard : ligne « File d'attente (ordre d'arrivée) » sous la table du superviseur | « Le verrou équitable seul ne suffit pas : il faut une file. Écart de 0 à 2 % au lieu de 7 à 12 %, comme TOKEN, mais avec un superviseur. » |
 
 Dans la démo 5, ajouter `MEALS=0` (`MODE=token TRANSPORT=kafka MEALS=0 docker compose up -d`) si on veut une démo sans fin. Fin de démo : `docker compose down -v`.
 
@@ -180,6 +234,7 @@ Si le temps manque : sauter la démo 1, garder 2, 3, 4 et 5. Si la démo 2 ne mo
 - [ ] dashboard ouvert dans le navigateur, zoom agrandi, logs dans `logs/`
 - [ ] `docs/rapport.pdf` ouvert à portée de main, `docs/results/` et ce fichier sous la main
 - [ ] terminal en gros caractères, un onglet par démo
+- [ ] démos des améliorations : être sur la branche `ameliorations` (`git switch ameliorations`), jars reconstruits (`./mvnw -q -DskipTests package`), `data/` effacé (fait par `run-local.sh`)
 
 ## 6. Phrases à retenir
 

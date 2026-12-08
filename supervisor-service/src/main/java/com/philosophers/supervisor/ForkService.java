@@ -6,7 +6,10 @@ import com.philosophers.common.LamportClock;
 import com.philosophers.common.SupervisorState;
 import com.philosophers.supervisor.SupervisorProperties.Mode;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -20,12 +23,15 @@ import org.springframework.stereotype.Service;
 /**
  * Le superviseur : il sait qui tient chaque fourchette.
  *
- * Trois modes :
+ * Quatre modes :
  *  - naive  : aucun contrôle, "take" donne la fourchette même si elle est prise,
  *             "release" accepte n'importe qui ;
  *  - unsafe : take-pair vérifie puis réserve, mais sans verrou (avec une pause entre les deux) ;
  *  - locked : un ReentrantLock rend "vérifier les deux puis réserver les deux" atomique,
- *             et release vérifie le propriétaire.
+ *             et release vérifie le propriétaire ;
+ *  - fair   : comme locked, avec un verrou équitable (ReentrantLock(true)) et une file d'attente
+ *             servie dans l'ordre d'arrivée : on ne passe pas devant un philosophe arrivé avant
+ *             soi qui attend une de nos fourchettes. Un philosophe silencieux est retiré de la file.
  *
  * Horloge de Lamport : chaque requête fait max(horloge, reçue) + 1, et la réponse transporte
  * l'horloge lue APRÈS l'opération. Ainsi une réservation qui a vu une fourchette libérée
@@ -46,7 +52,10 @@ public class ForkService {
     // Chaque case est lue et écrite de façon atomique, mais "vérifier puis réserver" ne l'est pas :
     // c'est précisément la faille des modes naive et unsafe.
     private final AtomicIntegerArray owners;
-    private final ReentrantLock lock = new ReentrantLock();
+    private final ReentrantLock lock;
+    // mode fair : philosophe -> sa demande, dans l'ordre d'arrivée (LinkedHashMap). Protégée par le verrou.
+    private final Map<Integer, Waiting> waiting = new LinkedHashMap<>();
+    private final long fairTimeoutMs;
     private final List<Integer> servedOrder = new CopyOnWriteArrayList<>();
     private final Set<Integer> finished = ConcurrentHashMap.newKeySet();
 
@@ -54,7 +63,10 @@ public class ForkService {
         this.mode = props.mode();
         this.count = props.count();
         this.unsafeDelayMs = props.unsafeDelayMs();
+        this.fairTimeoutMs = props.fairTimeoutMs();
         this.clock = clock;
+        // fair : verrou équitable, les threads en attente du verrou passent dans l'ordre d'arrivée
+        this.lock = new ReentrantLock(mode == Mode.FAIR);
         this.owners = new AtomicIntegerArray(count);
         for (int f = 0; f < count; f++) {
             owners.set(f, FREE);
@@ -92,7 +104,7 @@ public class ForkService {
     public ForkReply release(int fork, ForkRequest request) {
         int p = request.philosopherId();
         return handle(request, now -> {
-            if (mode == Mode.LOCKED && owners.get(fork) != p) {
+            if (checksOwner() && owners.get(fork) != p) {
                 log.warn("Refusé : P{} veut rendre F{} qui appartient à {}", p, fork, name(owners.get(fork)));
                 return false;
             }
@@ -107,6 +119,9 @@ public class ForkService {
         int p = request.philosopherId();
         List<Integer> forks = request.forks();
         return handle(request, now -> {
+            if (mode == Mode.FAIR) {
+                return takePairInArrivalOrder(p, forks, now);
+            }
             if (mode != Mode.NAIVE) {
                 for (int f : forks) {
                     if (owners.get(f) != FREE) {
@@ -136,7 +151,7 @@ public class ForkService {
         int p = request.philosopherId();
         List<Integer> forks = request.forks();
         return handle(request, now -> {
-            if (mode == Mode.LOCKED) {
+            if (checksOwner()) {
                 for (int f : forks) {
                     if (owners.get(f) != p) {
                         log.warn("Refusé : P{} veut rendre F{} qui appartient à {}", p, f, name(owners.get(f)));
@@ -175,7 +190,14 @@ public class ForkService {
             int owner = owners.get(f);
             list.add(owner == FREE ? null : owner);
         }
-        return new SupervisorState(mode.name().toLowerCase(), list, List.copyOf(servedOrder));
+        List<Integer> queue;
+        lock.lock();
+        try {
+            queue = List.copyOf(waiting.keySet());
+        } finally {
+            lock.unlock();
+        }
+        return new SupervisorState(mode.name().toLowerCase(), list, List.copyOf(servedOrder), queue);
     }
 
     /** Propriétaire actuel (-1 si libre), pour les tests. */
@@ -192,7 +214,7 @@ public class ForkService {
      * lue après l'opération. En mode locked, le tout se fait sous le verrou.
      */
     private ForkReply handle(ForkRequest request, LongPredicate operation) {
-        boolean useLock = mode == Mode.LOCKED;
+        boolean useLock = checksOwner();
         if (useLock) {
             lock.lock();
         }
@@ -205,6 +227,60 @@ public class ForkService {
                 lock.unlock();
             }
         }
+    }
+
+    /** locked et fair : verrou, et seul le propriétaire peut rendre une fourchette. */
+    private boolean checksOwner() {
+        return mode == Mode.LOCKED || mode == Mode.FAIR;
+    }
+
+    /** Mode fair : une demande en file et le moment où le philosophe l'a renouvelée pour la dernière fois. */
+    private record Waiting(List<Integer> forks, long lastSeenMs) {
+    }
+
+    /**
+     * Mode fair, sous le verrou. Le philosophe prend place en fin de file à sa première demande et
+     * garde sa place quand il redemande (il réessaie toutes les philosopher.poll-ms). Il est servi si
+     * ses deux fourchettes sont libres ET qu'aucun philosophe arrivé avant lui n'attend l'une d'elles :
+     * pas de dépassement, donc pas de famine. Des philosophes sans fourchette commune restent servis
+     * en parallèle.
+     */
+    private boolean takePairInArrivalOrder(int p, List<Integer> forks, long now) {
+        long time = System.currentTimeMillis();
+        removeSilent(time);
+        waiting.put(p, new Waiting(forks, time));   // LinkedHashMap : une clé déjà présente garde sa place
+        for (Map.Entry<Integer, Waiting> earlier : waiting.entrySet()) {
+            if (earlier.getKey() == p) {
+                break;   // tous ceux d'avant ont été vus
+            }
+            if (!Collections.disjoint(earlier.getValue().forks(), forks)) {
+                return false;   // un philosophe arrivé avant moi attend une de mes fourchettes
+            }
+        }
+        for (int f : forks) {
+            if (owners.get(f) != FREE) {
+                return false;
+            }
+        }
+        waiting.remove(p);
+        for (int f : forks) {
+            owners.set(f, p);
+        }
+        servedOrder.add(p);
+        log.info("P{} prend {} (lamport {}), file d'attente : {}", p, format(forks), now, waiting.keySet());
+        return true;
+    }
+
+    /** Mode fair : retire de la file les philosophes qui n'ont pas redemandé depuis fairTimeoutMs. */
+    private void removeSilent(long time) {
+        waiting.entrySet().removeIf(entry -> {
+            long silentMs = time - entry.getValue().lastSeenMs();
+            if (silentMs <= fairTimeoutMs) {
+                return false;
+            }
+            log.warn("P{} silencieux depuis {} ms : retiré de la file d'attente", entry.getKey(), silentMs);
+            return true;
+        });
     }
 
     private void freeFork(int fork, int p) {

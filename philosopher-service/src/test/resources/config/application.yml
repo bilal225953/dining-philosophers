@@ -1,0 +1,6 @@
+# Tests seulement (classpath:/config/ passe avant classpath:/application.yml) : base H2 en mémoire,
+# propre à chaque application lancée. Aucun fichier, et jamais l'état d'un test précédent.
+# Un test de redémarrage passe sa propre spring.datasource.url (fichier dans un dossier temporaire).
+spring:
+  datasource:
+    url: jdbc:h2:mem:philosopher-${philosopher.id}-${random.uuid}

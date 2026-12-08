@@ -20,7 +20,7 @@ class Table {
 
     Table(SupervisorProperties.Mode supervisorMode, long unsafeDelayMs, Mode mode, int n, int meals,
           Range think, Range eat, long naivePauseMs) {
-        supervisor = new ForkService(new SupervisorProperties(supervisorMode, n, unsafeDelayMs), new LamportClock());
+        supervisor = new ForkService(new SupervisorProperties(supervisorMode, n, unsafeDelayMs, 3000), new LamportClock());
         client = new InProcessSupervisor(supervisor);
         for (int id = 0; id < n; id++) {
             PhilosopherProperties props = props(id, n, meals, mode, think, eat, naivePauseMs);

@@ -37,8 +37,8 @@ public class DashboardController {
         List<PhilosopherView> philosophers = monitorService.philosophers();
         String mode = monitorService.mode();
         boolean token = "TOKEN".equals(mode);
-        // le superviseur n'existe qu'en NAIVE, UNSAFE et LOCKED ; en TOKEN on interroge les philosophes
-        boolean supervised = mode != null && Set.of("NAIVE", "UNSAFE", "LOCKED").contains(mode);
+        // le superviseur n'existe qu'en NAIVE, UNSAFE, LOCKED et FAIR ; en TOKEN on interroge les philosophes
+        boolean supervised = mode != null && Set.of("NAIVE", "UNSAFE", "LOCKED", "FAIR").contains(mode);
         SupervisorState supervisor = supervised ? supervisorClient.fetch() : null;
         List<TokenNodeState> tokenStates = token ? tokenClient.fetchAll() : List.of();
         Map<Integer, List<Integer>> held = token ? heldTokens(tokenStates) : heldForks(supervisor);

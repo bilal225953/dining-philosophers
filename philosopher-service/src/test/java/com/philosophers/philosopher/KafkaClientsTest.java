@@ -190,14 +190,16 @@ class KafkaClientsTest {
     }
 
     @Test
-    void inboxListenerHandsMessagesToTheTokenNode() {
+    void inboxListenerHandsMessagesToTheTokenNode() throws InterruptedException {
         TokenNode node = mock(TokenNode.class);
+        when(node.receive(any())).thenReturn(true);
         TokenInboxListener listener = new TokenInboxListener(node);
         TokenMessage token = new TokenMessage(2, 4, 1, 2, 8);
 
         listener.onMessage(token);
 
-        verify(node).deliver(token);
+        // receive attend le traitement : l'offset n'est validé qu'une fois le message sauvegardé
+        verify(node).receive(token);
         verify(node, never()).requestForks(any());
         assertNotNull(Topics.inbox(2));
         assertEquals("philosopher-2-inbox", Topics.inbox(2));

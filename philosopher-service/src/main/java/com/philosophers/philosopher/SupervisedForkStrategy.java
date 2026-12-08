@@ -7,7 +7,7 @@ import java.util.Arrays;
 import java.util.function.Supplier;
 
 /**
- * Base commune des stratégies qui passent par le superviseur (NAIVE, UNSAFE, LOCKED).
+ * Base commune des stratégies qui passent par le superviseur (NAIVE, UNSAFE, LOCKED, FAIR).
  * Elle gère l'horloge de Lamport des échanges :
  *  - chaque requête part avec horloge + 1 (envoi = événement local) ;
  *  - chaque réponse est fusionnée : horloge = max(horloge, reçue) + 1.
